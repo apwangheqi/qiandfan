@@ -1,10 +1,11 @@
 import http from "node:http";
 import crypto from "node:crypto";
 import dns from "node:dns";
+import zlib from "node:zlib";
 import { createReadStream } from "node:fs";
-import { stat } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import pg from "pg";
 import bcrypt from "bcryptjs";
 import { scanApps } from "./lib/apps.mjs";
@@ -137,6 +138,23 @@ for (const seed of rootSeeds) {
 
 const DUMMY_BCRYPT_HASH = bcrypt.hashSync(crypto.randomBytes(18).toString("hex"), BCRYPT_ROUNDS);
 
+// 只有环境变量里的两个初始账号（qi / fan）算管理员；临时账号永远进不了后台。
+function isAdmin(account) {
+  return Boolean(account && account.role === "owner" && account.kind === "root");
+}
+
+function requireAdmin(req, res, account) {
+  if (!account) {
+    sendJson(res, 401, { ok: false, error: "请先登录。" }, req.method);
+    return false;
+  }
+  if (!isAdmin(account)) {
+    sendJson(res, 403, { ok: false, error: "这扇门只给 qi 和 fan。" }, req.method);
+    return false;
+  }
+  return true;
+}
+
 // ---------------------------------------------------------------------------
 // Neon PostgreSQL
 // ---------------------------------------------------------------------------
@@ -214,6 +232,16 @@ CREATE TABLE IF NOT EXISTS warm_state (
   farewell_at TIMESTAMPTZ,
   frozen_at TIMESTAMPTZ,
   frozen_by TEXT
+);
+
+CREATE TABLE IF NOT EXISTS admin_uploads (
+  id SERIAL PRIMARY KEY,
+  app_id TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  file_count INTEGER NOT NULL,
+  manifest JSONB,
+  note TEXT,
+  created_at TIMESTAMPTZ DEFAULT now()
 );
 `;
 
@@ -662,14 +690,7 @@ async function handleLogin(req, res, account) {
 // ---------------------------------------------------------------------------
 
 async function handleAdminUsers(req, res, account) {
-  if (!account) {
-    sendJson(res, 401, { ok: false, error: "请先登录。" }, req.method);
-    return;
-  }
-  if (account.role !== "owner") {
-    sendJson(res, 403, { ok: false, error: "只有 qi 和 fan 可以管理账号。" }, req.method);
-    return;
-  }
+  if (!requireAdmin(req, res, account)) return;
 
   if (req.method === "GET" || req.method === "HEAD") {
     try {
@@ -770,12 +791,13 @@ async function handleAdminUsers(req, res, account) {
 // Static files
 // ---------------------------------------------------------------------------
 
-async function serveAppsJson(res, method) {
+async function serveAppsJson(res, method, account) {
   const apps = await scanApps(root);
-  send(res, 200, "application/json; charset=utf-8", `${JSON.stringify(apps, null, 2)}\n`, method);
+  const visible = apps.filter((app) => !app.private || isAdmin(account));
+  send(res, 200, "application/json; charset=utf-8", `${JSON.stringify(visible, null, 2)}\n`, method);
 }
 
-async function serveFile(req, res, pathname) {
+async function serveFile(req, res, pathname, account) {
   const method = req.method || "GET";
   let decoded;
 
@@ -799,6 +821,19 @@ async function serveFile(req, res, pathname) {
   if (filePath !== root && !filePath.startsWith(rootPrefix)) {
     send(res, 403, "text/plain; charset=utf-8", "Forbidden", method);
     return;
+  }
+
+  const appParts = relative.split("/").filter(Boolean);
+  if (appParts[0] === "apps" && appParts[1] && !isAdmin(account)) {
+    try {
+      const meta = JSON.parse(await readFile(path.join(root, "apps", appParts[1], "app.json"), "utf8"));
+      if (meta.private === true) {
+        forbidden(res, method);
+        return;
+      }
+    } catch (error) {
+      // 没有 app.json 的普通目录继续走静态文件逻辑。
+    }
   }
 
   let info;
@@ -1428,6 +1463,416 @@ async function handleWarm(req, res, account) {
 }
 
 // ---------------------------------------------------------------------------
+// 小程序上传工坊（仅 qi / fan）
+// ---------------------------------------------------------------------------
+
+const GITHUB_OWNER = process.env.GITHUB_OWNER || "apwangheqi";
+const GITHUB_REPO = process.env.GITHUB_REPO || "qiandfan";
+const UPLOAD_MAX_ARCHIVE_BYTES = 8 * 1024 * 1024;
+const UPLOAD_MAX_FILES = 40;
+const UPLOAD_MAX_FILE_BYTES = 512 * 1024;
+const RESERVED_APP_IDS = new Set(["pomodoro", "notes", "food", "ambience", "coldwar", "warm-letter"]);
+const UPLOAD_ALLOWED_EXT = new Set([
+  ".html", ".json", ".js", ".mjs", ".css", ".svg", ".png",
+  ".jpg", ".jpeg", ".webp", ".gif", ".ico", ".txt", ".woff2", ".sql",
+]);
+
+function validAppId(value) {
+  return /^[a-z0-9][a-z0-9_-]{1,31}$/.test(String(value || ""));
+}
+
+function readRawBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > limit) {
+        const error = new Error("压缩包太大了，单包不能超过 8MB。");
+        error.status = 413;
+        reject(error);
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
+}
+
+function parseZip(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 22) {
+    const error = new Error("不是有效的 zip 压缩包。");
+    error.status = 400;
+    throw error;
+  }
+
+  let eocd = -1;
+  for (let i = buffer.length - 22; i >= 0; i -= 1) {
+    if (buffer.readUInt32LE(i) === 0x06054b50) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0) {
+    const error = new Error("找不到 zip 目录，请重新打包后再传。");
+    error.status = 400;
+    throw error;
+  }
+
+  const entryCount = buffer.readUInt16LE(eocd + 10);
+  let offset = buffer.readUInt32LE(eocd + 16);
+  const files = [];
+
+  for (let n = 0; n < entryCount; n += 1) {
+    if (buffer.readUInt32LE(offset) !== 0x02014b50) {
+      const error = new Error("zip 目录损坏，无法读取。");
+      error.status = 400;
+      throw error;
+    }
+
+    const method = buffer.readUInt16LE(offset + 10);
+    const compSize = buffer.readUInt32LE(offset + 20);
+    const nameLen = buffer.readUInt16LE(offset + 28);
+    const extraLen = buffer.readUInt16LE(offset + 30);
+    const commentLen = buffer.readUInt16LE(offset + 32);
+    const localOffset = buffer.readUInt32LE(offset + 42);
+    const name = buffer.toString("utf8", offset + 46, offset + 46 + nameLen);
+
+    const localNameLen = buffer.readUInt16LE(localOffset + 26);
+    const localExtraLen = buffer.readUInt16LE(localOffset + 28);
+    const dataStart = localOffset + 30 + localNameLen + localExtraLen;
+    const compressed = buffer.slice(dataStart, dataStart + compSize);
+
+    let data;
+    if (method === 0) data = Buffer.from(compressed);
+    else if (method === 8) data = zlib.inflateRawSync(compressed);
+    else {
+      const error = new Error(`压缩方式不支持：${method}`);
+      error.status = 400;
+      throw error;
+    }
+
+    files.push({ name, data });
+    offset += 46 + nameLen + extraLen + commentLen;
+  }
+
+  return files;
+}
+
+function normalizeArchive(rawFiles) {
+  const cleaned = [];
+
+  for (const file of rawFiles) {
+    const name = String(file.name || "").replace(/\\/g, "/").replace(/^\/+/, "");
+    if (!name || name.endsWith("/")) continue;
+    if (name.includes("..") || name.startsWith("/")) {
+      const error = new Error("压缩包里有不安全路径。");
+      error.status = 400;
+      throw error;
+    }
+    cleaned.push({ path: name, data: Buffer.from(file.data) });
+  }
+
+  if (cleaned.length === 0) {
+    const error = new Error("压缩包里没有文件。");
+    error.status = 400;
+    throw error;
+  }
+
+  const topNames = new Set(cleaned.map((file) => file.path.split("/")[0]));
+  if (topNames.size === 1 && cleaned.every((file) => file.path.includes("/"))) {
+    const prefix = `${[...topNames][0]}/`;
+    cleaned.forEach((file) => {
+      file.path = file.path.slice(prefix.length);
+    });
+  }
+
+  return cleaned;
+}
+
+function validateAppArchive(files) {
+  const allowedRoots = new Set(["app.json", "index.html", "api.mjs", "schema.sql"]);
+
+  for (const file of files) {
+    const segments = file.path.split("/");
+    const ext = path.extname(file.path).toLowerCase();
+
+    if (segments.includes(".") || segments.some((segment) => segment.startsWith("."))) {
+      const error = new Error(`隐藏文件不允许：${file.path}`);
+      error.status = 400;
+      throw error;
+    }
+    if (!UPLOAD_ALLOWED_EXT.has(ext)) {
+      const error = new Error(`不允许的文件类型：${file.path}`);
+      error.status = 400;
+      throw error;
+    }
+    if (file.data.length > UPLOAD_MAX_FILE_BYTES) {
+      const error = new Error(`${file.path} 超过单文件 512KB 限制。`);
+      error.status = 400;
+      throw error;
+    }
+    const isRoot = segments.length === 1 && allowedRoots.has(segments[0]);
+    const isAsset = segments[0] === "assets" && segments.length > 1;
+    if (!isRoot && !isAsset) {
+      const error = new Error(`${file.path} 不在允许的小程序目录里。`);
+      error.status = 400;
+      throw error;
+    }
+  }
+
+  if (!files.some((file) => file.path === "app.json")) {
+    const error = new Error("压缩包根目录必须有 app.json。");
+    error.status = 400;
+    throw error;
+  }
+  if (!files.some((file) => file.path === "index.html")) {
+    const error = new Error("压缩包根目录必须有 index.html。");
+    error.status = 400;
+    throw error;
+  }
+  if (files.length > UPLOAD_MAX_FILES) {
+    const error = new Error(`一次最多上传 ${UPLOAD_MAX_FILES} 个文件。`);
+    error.status = 400;
+    throw error;
+  }
+
+  const metaFile = files.find((file) => file.path === "app.json");
+  let meta;
+  try {
+    meta = JSON.parse(metaFile.data.toString("utf8"));
+  } catch (error) {
+    const jsonError = new Error("app.json 不是合法 JSON。");
+    jsonError.status = 400;
+    throw jsonError;
+  }
+  if (!meta || typeof meta !== "object" || Array.isArray(meta)) {
+    const error = new Error("app.json 格式不正确。");
+    error.status = 400;
+    throw error;
+  }
+  if (typeof meta.name !== "string" || !meta.name.trim()) {
+    const error = new Error("app.json 里缺少小程序名字 name。");
+    error.status = 400;
+    throw error;
+  }
+
+  return meta;
+}
+
+async function githubContent(remotePath, method, payload) {
+  const token = process.env.GITHUB_TOKEN || "";
+  if (!token) {
+    const error = new Error("后台还没配置 GITHUB_TOKEN，暂时不能自动提交。");
+    error.status = 503;
+    throw error;
+  }
+
+  const response = await fetch(
+    `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/contents/${remotePath}`,
+    {
+      method,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/vnd.github+json",
+        "User-Agent": "yiyu-admin-upload",
+        ...(payload ? { "Content-Type": "application/json" } : {}),
+      },
+      body: payload ? JSON.stringify(payload) : undefined,
+    }
+  );
+
+  const text = await response.text();
+  let data = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch (error) {
+    data = null;
+  }
+
+  if (!response.ok) {
+    const error = new Error((data && data.message) || `GitHub 返回 ${response.status}`);
+    error.status = response.status;
+    throw error;
+  }
+  return data;
+}
+
+async function uploadAppToGitHub(appId, files, actor) {
+  const uploaded = [];
+
+  for (const file of files) {
+    const remote = `apps/${appId}/${file.path}`;
+    let sha = null;
+    try {
+      const existing = await githubContent(remote, "GET");
+      sha = existing && existing.sha ? existing.sha : null;
+    } catch (error) {
+      sha = null;
+    }
+
+    await githubContent(remote, "PUT", {
+      message: `upload ${appId} by ${actor}`,
+      content: file.data.toString("base64"),
+      ...(sha ? { sha } : {}),
+    });
+    uploaded.push(remote);
+  }
+
+  return uploaded;
+}
+
+async function listUploads() {
+  const result = await pool.query(
+    `SELECT id, app_id, actor, file_count, manifest, note, created_at
+       FROM admin_uploads
+      ORDER BY id DESC
+      LIMIT 50`
+  );
+  return result.rows.map((row) => ({
+    id: row.id,
+    appId: row.app_id,
+    actor: row.actor,
+    fileCount: row.file_count,
+    manifest: row.manifest,
+    note: row.note,
+    createdAt: row.created_at,
+  }));
+}
+
+async function handleAdminUpload(req, res, account) {
+  if (!requireAdmin(req, res, account)) return;
+
+  if (req.method === "GET" || req.method === "HEAD") {
+    try {
+      sendJson(res, 200, { ok: true, uploads: await listUploads() }, req.method);
+    } catch (error) {
+      console.error("  [PostgreSQL] 读取上传记录失败：", error.message);
+      sendJson(res, 500, { ok: false, error: "数据库暂时不可用。" }, req.method);
+    }
+    return;
+  }
+
+  if (req.method !== "POST") {
+    res.writeHead(405, { Allow: "GET, POST", "Content-Type": "application/json; charset=utf-8" });
+    res.end(JSON.stringify({ ok: false, error: "Method not allowed" }));
+    return;
+  }
+
+  let body;
+  try {
+    const raw = await readRawBody(req, UPLOAD_MAX_ARCHIVE_BYTES * 1.4);
+    body = JSON.parse(raw.toString("utf8"));
+  } catch (error) {
+    sendJson(res, error.status || 400, { ok: false, error: error.message || "请求格式不正确。" }, req.method);
+    return;
+  }
+
+  const appId = normalizeUsername(body.appId);
+  if (!validAppId(appId)) {
+    sendJson(res, 400, { ok: false, error: "文件夹名需要 2–32 位小写字母、数字、下划线或连字符。" }, req.method);
+    return;
+  }
+  if (RESERVED_APP_IDS.has(appId)) {
+    sendJson(res, 409, { ok: false, error: "这个文件夹名是内置小程序，不能覆盖。" }, req.method);
+    return;
+  }
+
+  let archive;
+  try {
+    archive = Buffer.from(String(body.archiveBase64 || ""), "base64");
+  } catch (error) {
+    sendJson(res, 400, { ok: false, error: "压缩包内容不是合法 Base64。" }, req.method);
+    return;
+  }
+  if (archive.length === 0 || archive.length > UPLOAD_MAX_ARCHIVE_BYTES) {
+    sendJson(res, 413, { ok: false, error: "压缩包为空或超过 8MB。" }, req.method);
+    return;
+  }
+
+  try {
+    const rawFiles = parseZip(archive);
+    const files = normalizeArchive(rawFiles);
+    const meta = validateAppArchive(files);
+    const note = String(body.note || "").trim().slice(0, 120) || null;
+    const uploaded = await uploadAppToGitHub(appId, files, account.username);
+
+    const manifest = {
+      name: meta.name,
+      icon: meta.icon || "✦",
+      private: meta.private === true,
+      dynamic: files.some((file) => file.path === "api.mjs"),
+      files: files.map((file) => ({ path: file.path, bytes: file.data.length })),
+    };
+
+    await pool.query(
+      `INSERT INTO admin_uploads (app_id, actor, file_count, manifest, note)
+       VALUES ($1, $2, $3, $4, $5)`,
+      [appId, account.username, uploaded.length, JSON.stringify(manifest), note]
+    );
+
+    sendJson(res, 200, {
+      ok: true,
+      appId,
+      manifest,
+      uploaded,
+      message: "代码已提交，Render 会自动重新部署；部署完成后刷新控制台。",
+    }, req.method);
+  } catch (error) {
+    console.error("  [上传工坊] 失败：", error.message);
+    sendJson(res, error.status || 500, { ok: false, error: error.message || "上传失败。" }, req.method);
+  }
+}
+
+// 上传后的动态小程序插件：apps/<id>/api.mjs 导出 handleApi(req, res, ctx)
+const appPlugins = new Map();
+
+async function loadAppPlugins() {
+  const appsDir = path.join(root, "apps");
+  let entries = [];
+  try {
+    entries = await readdir(appsDir, { withFileTypes: true });
+  } catch (error) {
+    return;
+  }
+
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+    const dir = path.join(appsDir, entry.name);
+    const apiPath = path.join(dir, "api.mjs");
+    const schemaPath = path.join(dir, "schema.sql");
+
+    try {
+      let apiStat = null;
+      try {
+        apiStat = await stat(apiPath);
+      } catch (error) {
+        apiStat = null;
+      }
+      if (apiStat && apiStat.isFile()) {
+        const mod = await import(pathToFileURL(apiPath).href);
+        if (typeof mod.handleApi === "function") appPlugins.set(entry.name, mod);
+      }
+
+      let schemaStat = null;
+      try {
+        schemaStat = await stat(schemaPath);
+      } catch (error) {
+        schemaStat = null;
+      }
+      if (schemaStat && schemaStat.isFile()) {
+        const sql = await readFile(schemaPath, "utf8");
+        if (sql.trim()) await pool.query(sql);
+      }
+    } catch (error) {
+      console.error(`  [plugin] ${entry.name} 加载失败：`, error.message);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Router
 // ---------------------------------------------------------------------------
 
@@ -1448,6 +1893,11 @@ async function handleRequest(req, res) {
       return;
     }
 
+    if (pathname === "/api/admin/upload") {
+      await handleAdminUpload(req, res, account);
+      return;
+    }
+
     if (pathname === "/api/coldwar") {
       await handleColdwar(req, res, account);
       return;
@@ -1465,6 +1915,30 @@ async function handleRequest(req, res) {
 
     if (pathname === "/api/private/status") {
       await handlePrivateStatus(req, res, account);
+      return;
+    }
+
+    if (pathname.startsWith("/api/app/")) {
+      if (!account) {
+        sendJson(res, 401, { ok: false, error: "请先登录。" }, method);
+        return;
+      }
+      const segments = pathname.split("/").filter(Boolean);
+      const appId = segments[2];
+      const plugin = appPlugins.get(appId);
+      if (!plugin) {
+        sendJson(res, 404, { ok: false, error: "这个小程序没有后端接口。" }, method);
+        return;
+      }
+      await plugin.handleApi(req, res, {
+        pool,
+        account,
+        appId,
+        sendJson,
+        readJson,
+        root,
+        requireAdmin: () => requireAdmin(req, res, account),
+      });
       return;
     }
 
@@ -1540,7 +2014,7 @@ async function handleRequest(req, res) {
 
     if (pathname === "/dashboard" || pathname === "/dashboard.html") {
       if (pathname === "/dashboard.html") redirect(res, "/dashboard");
-      else await serveFile(req, res, "/index.html");
+      else await serveFile(req, res, "/index.html", account);
       return;
     }
 
@@ -1550,21 +2024,40 @@ async function handleRequest(req, res) {
     }
 
     if (pathname === "/admin" || pathname === "/admin.html") {
-      if (account.role !== "owner") {
+      if (!isAdmin(account)) {
         forbidden(res, method);
         return;
       }
       if (pathname === "/admin.html") redirect(res, "/admin");
-      else await serveFile(req, res, "/admin.html");
+      else await serveFile(req, res, "/admin.html", account);
+      return;
+    }
+
+    if (pathname === "/workshop" || pathname === "/workshop.html") {
+      if (!isAdmin(account)) {
+        forbidden(res, method);
+        return;
+      }
+      if (pathname === "/workshop") redirect(res, "/workshop.html");
+      else await serveFile(req, res, "/workshop.html", account);
+      return;
+    }
+
+    if (pathname === "/assets/workshop.js") {
+      if (!isAdmin(account)) {
+        forbidden(res, method);
+        return;
+      }
+      await serveFile(req, res, pathname, account);
       return;
     }
 
     if (pathname === "/apps/apps.json") {
-      await serveAppsJson(res, method);
+      await serveAppsJson(res, method, account);
       return;
     }
 
-    await serveFile(req, res, pathname);
+    await serveFile(req, res, pathname, account);
   } catch (error) {
     console.error("Request failed:", error);
     if (!res.headersSent) {
@@ -1637,6 +2130,7 @@ process.on("SIGTERM", () => shutdown("SIGTERM"));
 
 try {
   await ensureSchema();
+  await loadAppPlugins();
   console.log("  [PostgreSQL] site_users 表已就绪。");
 } catch (error) {
   console.error("");
