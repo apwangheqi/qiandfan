@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>余温信箱</title>
+<style>
+  :root {
+    --paper: #f7f3eb;
+    --ink: #23211d;
+    --ink-soft: #746c60;
+    --line: rgba(35, 33, 29, .12);
+    --accent: #c9a87c;
+    --alert: #e85b37;
+    --card: #fffdf8;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--paper); color: var(--ink);
+    font: 15px/1.7 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .app { max-width: 640px; margin: 0 auto; padding: 30px 20px 80px; }
+  .eyebrow { letter-spacing: .18em; text-transform: uppercase; font-size: 11px; color: var(--ink-soft); margin: 0 0 6px; }
+  h1 { font: 700 26px/1.3 "Songti SC", "SimSun", serif; margin: 0 0 10px; }
+  .sub { color: var(--ink-soft); font-size: 13.5px; margin: 0 0 22px; }
+  .bar { display: flex; align-items: center; justify-content: space-between; gap: 10px;
+          padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); margin-bottom: 18px; }
+  .bar span { font-size: 12.5px; color: var(--ink-soft); }
+  .tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+  .tab { flex: 1; padding: 9px 0; border: 1px solid var(--line); border-radius: 10px; background: transparent;
+         font-size: 13px; color: var(--ink-soft); cursor: pointer; }
+  .tab.on { background: var(--card); color: var(--ink); border-color: rgba(201,168,124,.7); font-weight: 600; }
+  section.card { border: 1px solid var(--line); border-radius: 14px; background: var(--card); padding: 18px; }
+  .card + .card { margin-top: 14px; }
+  .label { font-size: 12px; letter-spacing: .08em; color: var(--ink-soft); margin: 0 0 8px; text-transform: uppercase; }
+  textarea, input[type="text"], input[type="date"] {
+    width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px;
+    background: #fff; font: inherit; font-size: 14px; color: var(--ink); resize: vertical;
+  }
+  textarea { min-height: 88px; }
+  .row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  button.primary { padding: 9px 18px; border-radius: 10px; border: 0; background: var(--ink); color: #fbf7ef;
+                   font-size: 13.5px; cursor: pointer; }
+  button.ghost { padding: 9px 16px; border-radius: 10px; border: 1px solid var(--line); background: transparent;
+                 color: var(--ink); font-size: 13.5px; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  .empty { color: var(--ink-soft); font-size: 13px; padding: 6px 0; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li.item { border-top: 1px dashed var(--line); padding: 12px 0; }
+  li.item:first-child { border-top: 0; }
+  .item .head { display: flex; justify-content: space-between; gap: 8px; font-size: 11.5px; color: var(--ink-soft); }
+  .item p { margin: 6px 0 0; white-space: pre-wrap; word-break: break-word; }
+  .tag { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px;
+         border: 1px solid rgba(201,168,124,.7); color: #8b6f43; }
+  .tag.warn { border-color: rgba(232,91,55,.5); color: var(--alert); }
+  .toast { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%);
+           background: rgba(35,33,29,.92); color: #fbf7ef; padding: 8px 16px; border-radius: 999px;
+           font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .toast.on { opacity: 1; }
+
+  .lock { position: fixed; inset: 0; display: grid; place-content: center; gap: 10px; padding: 26px;
+          background: rgba(247,243,235,.95); text-align: center; z-index: 30; }
+  .lock[hidden] { display: none; }
+  .lock-title { margin: 0; font: 700 22px "Songti SC", "SimSun", serif; }
+  .lock-sub { margin: 0; color: var(--ink-soft); font-size: 13px; }
+  .lock input { width: 220px; padding: 10px 12px; margin-top: 6px; border: 1px solid var(--line);
+                border-radius: 10px; background: #fff; font-size: 14px; }
+  .lock-row { display: flex; justify-content: center; }
+  .lock-msg { margin: 0; min-height: 18px; color: var(--alert); font-size: 12px; }
+</style>
+</head>
+<body>
+<main class="app">
+  <p class="eyebrow">A Warm Drawer / 余温信箱</p>
+  <h1>舍不得的那些，先存起来</h1>
+  <p class="sub">不是拿它拦着谁。是把两个人真过过的好，留成看得见的东西——真到要散的那天，翻开就知道丢的是什么。</p>
+
+  <div class="bar">
+    <span id="status">正在打开抽屉…</span>
+    <button class="ghost" id="freeze" type="button">冻结信箱</button>
+  </div>
+
+  <div class="tabs">
+    <button class="tab on" data-tab="vow" type="button">约定</button>
+    <button class="tab" data-tab="frag" type="button">碎片</button>
+    <button class="tab" data-tab="letter" type="button">信</button>
+  </div>
+
+  <div id="pane-vow"></div>
+  <div id="pane-frag" hidden></div>
+  <div id="pane-letter" hidden></div>
+
+  <div class="toast" id="toast"></div>
+
+  <section class="lock" id="lock" hidden>
+    <p class="lock-title">这扇门锁着</p>
+    <p class="lock-sub">输入你俩的私密密码。别人就算登进来也看不到。</p>
+    <input type="password" id="lockPass" maxlength="64" placeholder="私密密码" autocomplete="current-password">
+    <div class="lock-row"><button class="primary" id="lockGo" type="button">开门</button></div>
+    <p class="lock-msg" id="lockMsg"></p>
+  </section>
+</main>
+
+<script>
+(function () {
+  "use strict";
+
+  var state = null;
+  var busy = false;
+  var currentTab = "vow";
+
+  var panes = {
+    vow: document.getElementById("pane-vow"),
+    frag: document.getElementById("pane-frag"),
+    letter: document.getElementById("pane-letter")
+  };
+  var toast = document.getElementById("toast");
+  var statusLine = document.getElementById("status");
+  var freezeBtn = document.getElementById("freeze");
+
+  function api(method, payload) {
+    var options = { method: method, headers: { "Content-Type": "application/json" }, credentials: "same-origin" };
+    if (payload) options.body = JSON.stringify(payload);
+    return fetch("/api/warm", options).then(function (response) {
+      return response.json().then(function (data) {
+        if (data && data.needPassword) {
+          var locked = new Error(data.error || "需要私密密码");
+          locked.needPassword = true;
+          throw locked;
+        }
+        if (!response.ok || !data || data.ok === false) throw new Error((data && data.error) || "请求失败");
+        return data;
+      });
+    });
+  }
+
+  function escapeHtml(value) {
+    return String(value == null ? "" : value).replace(/[&<>"']/g, function (character) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[character];
+    });
+  }
+
+  function say(message) {
+    toast.textContent = message || "";
+    toast.classList.toggle("on", Boolean(message));
+    if (message) window.clearTimeout(say.timer), say.timer = window.setTimeout(function () { toast.classList.remove("on"); }, 2600);
+  }
+
+  function dayText(value) {
+    if (!value) return "";
+    var date = new Date(value);
+    if (isNaN(date.getTime())) return "";
+    return (date.getMonth() + 1) + "月" + date.getDate() + "日";
+  }
+
+  function who(name) {
+    if (!state) return name;
+    return name === state.me ? "你" : escapeHtml(name);
+  }
+
+  function showLock(message) {
+    var lock = document.getElementById("lock");
+    lock.hidden = false;
+    document.getElementById("lockMsg").textContent = message || "";
+    document.getElementById("lockPass").focus();
+  }
+
+  function tryUnlock() {
+    var pass = document.getElementById("lockPass").value;
+    if (!pass) return;
+    document.getElementById("lockGo").disabled = true;
+    fetch("/api/private/unlock", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
+      body: JSON.stringify({ password: pass })
+    }).then(function (response) {
+      return response.json().then(function (data) {
+        if (!response.ok || !data.ok) throw new Error((data && data.error) || "打不开");
+        document.getElementById("lockMsg").textContent = "开了。";
+        window.location.reload();
+      });
+    }).catch(function (error) {
+      document.getElementById("lockGo").disabled = false;
+      document.getElementById("lockMsg").textContent = error.message || "打不开";
+    });
+  }
+
+  // ---------------------------------------------------------------- 约定
+  function renderVow() {
+    var vows = state.vows || [];
+    var list = vows.length
+      ? '<ul>' + vows.map(function (vow) {
+          var mine = vow.createdBy === state.me;
+          var confirmed = Boolean(vow.confirmedAt);
+          var action = "";
+          if (confirmed) {
+            action = '<div class="head" style="margin-top:6px;"><span class="tag">两人都认了 · ' + escapeHtml(who(vow.confirmedBy)) + ' 在 ' + dayText(vow.confirmedAt) + ' 按的手印</span></div>';
+          } else if (mine) {
+            action = '<div class="head" style="margin-top:6px;"><span class="tag warn">等对方来认</span></div>';
+          } else {
+            action = '<div class="row"><button class="primary" data-confirm="' + vow.id + '" type="button">我也认这条</button></div>';
+          }
+          return '<li class="item"><div class="head"><span>' + escapeHtml(who(vow.createdBy)) + ' 写的</span><span>' + dayText(vow.createdAt) + '</span></div>' +
+            '<p>' + escapeHtml(vow.body) + '</p>' + action + '</li>';
+        }).join("") + '</ul>'
+      : '<div class="empty">还没有约定。写下第一条，两个人各按一次手印才算数。</div>';
+
+    panes.vow.innerHTML =
+      '<section class="card"><p class="label">写一条约定</p>' +
+      '<textarea id="vowBody" maxlength="2000" placeholder="比如：吵架可以，但不许消失；半夜想走，先坐下来吃完这顿饭。"></textarea>' +
+      '<div class="row"><button class="primary" id="vowAdd" type="button">记下来</button></div></section>' +
+      '<section class="card"><p class="label">你们的约定</p>' + list + '</section>';
+
+    document.getElementById("vowAdd").addEventListener("click", function () {
+      submit("add_vow", { body: document.getElementById("vowBody").value }, "写好了。等对方来认。");
+    });
+    panes.vow.querySelectorAll("[data-confirm]").forEach(function (button) {
+      button.addEventListener("click", function () {
+        submit("confirm_vow", { id: Number(button.getAttribute("data-confirm")) }, "这条约定现在算数了。");
+      });
+    });
+  }
+
+  // ---------------------------------------------------------------- 碎片
+  function renderFrag() {
+    var fragments = state.fragments || [];
+    var list = fragments.length
+      ? '<ul>' + fragments.map(function (fragment) {
+          return '<li class="item"><div class="head"><span>' + escapeHtml(who(fragment.createdBy)) +
+            (fragment.title ? ' · ' + escapeHtml(fragment.title) : "") + '</span><span>' +
+            (fragment.happenedAt ? dayText(fragment.happenedAt) : dayText(fragment.createdAt)) + '</span></div>' +
+            '<p>' + escapeHtml(fragment.body || "") + '</p></li>';
+        }).join("") + '</ul>'
+      : '<div class="empty">还空着。想到哪件小事，就丢进来：一次下雨、一句傻话、一顿吃完的饭。</div>';
+
+    panes.frag.innerHTML =
+      '<section class="card"><p class="label">放进一块碎片</p>' +
+      '<input type="text" id="fragTitle" maxlength="60" placeholder="给它一个名字（可以空着）">' +
+      '<textarea id="fragBody" maxlength="2000" placeholder="那天发生了什么？一句就够。"></textarea>' +
+      '<div class="row"><input type="date" id="fragDate" style="flex:1;"><button class="primary" id="fragAdd" type="button">丢进去</button></div></section>' +
+      '<section class="card"><p class="label">时光碎片</p>' + list + '</section>';
+
+    document.getElementById("fragAdd").addEventListener("click", function () {
+      submit("add_fragment", {
+        title: document.getElementById("fragTitle").value,
+        body: document.getElementById("fragBody").value,
+        happenedAt: document.getElementById("fragDate").value,
+        kind: "text"
+      }, "放进去了。");
+    });
+  }
+
+  // ---------------------------------------------------------------- 信
+  function renderLetter() {
+    var daily = state.dailyLetters || [];
+    var farewells = state.farewellLetters || [];
+
+    var dailyList = daily.length
+      ? '<ul>' + daily.map(function (letter) {
+          return '<li class="item"><div class="head"><span>' + escapeHtml(who(letter.sender)) + '</span><span>' +
+            dayText(letter.createdAt) + '</span></div><p>' + escapeHtml(letter.body) + '</p></li>';
+        }).join("") + '</ul>'
+      : '<div class="empty">还没有日常信。</div>';
+
+    var farewellBlock;
+    if (state.farewellOpen) {
+      var farewellList = farewells.length
+        ? '<ul>' + farewells.map(function (letter) {
+            return '<li class="item"><div class="head"><span>' + escapeHtml(who(letter.sender)) + '</span><span>' +
+              dayText(letter.createdAt) + '</span></div><p>' + escapeHtml(letter.body) + '</p></li>';
+          }).join("") + '</ul>'
+        : '<div class="empty">离别信还一封都没写。</div>';
+      farewellBlock = '<div class="head" style="margin-bottom:8px;"><span class="tag warn">离别查看模式已开 · ' +
+        dayText(state.farewellAt) + ' 打开</span></div>' + farewellList +
+        '<div class="row"><button class="ghost" id="farewellClose" type="button">重新封起来</button></div>';
+    } else {
+      farewellBlock = '<div class="empty">封着 <b>' + (state.farewellCount || 0) +
+        '</b> 封离别信。平时不许拆——留着真到那天，还有话能说。</div>' +
+        '<div class="row"><button class="ghost" id="farewellOpen" type="button">现在就要打开（会留记录）</button></div>';
+    }
+
+    panes.letter.innerHTML =
+      '<section class="card"><p class="label">写一封日常信</p>' +
+      '<textarea id="dailyBody" maxlength="2000" placeholder="今天想对他说的、又不好意思当面讲的话。"></textarea>' +
+      '<div class="row"><button class="primary" id="dailyAdd" type="button">寄进去</button></div></section>' +
+      '<section class="card"><p class="label">日常信</p>' + dailyList + '</section>' +
+      '<section class="card"><p class="label">离别信 · 平时封着</p>' +
+      '<textarea id="farewellBody" maxlength="2000" placeholder="如果有一天真的走到那一步，我想让你读到的是……"></textarea>' +
+      '<div class="row"><button class="ghost" id="farewellAdd" type="button">封成离别信</button></div>' +
+      '<div style="border-top:1px dashed var(--line);margin:14px 0 12px;"></div>' + farewellBlock + '</section>';
+
+    document.getElementById("dailyAdd").addEventListener("click", function () {
+      submit("add_letter", { kind: "daily", body: document.getElementById("dailyBody").value }, "寄进去了。");
+    });
+    document.getElementById("farewellAdd").addEventListener("click", function () {
+      var text = document.getElementById("farewellBody").value;
+      if (!text.trim()) return say("还没有写字。");
+      if (!window.confirm("这封信平时是封着的，只有开了离别查看模式才读得到。确定封起来？")) return;
+      submit("add_letter", { kind: "farewell", body: text }, "封好了。");
+    });
+    var openBtn = document.getElementById("farewellOpen");
+    if (openBtn) openBtn.addEventListener("click", function () {
+      if (!window.confirm("真的要现在打开吗？打开会留下记录，对方也看得到。")) return;
+      submit("open_farewell", {}, "打开了。");
+    });
+    var closeBtn = document.getElementById("farewellClose");
+    if (closeBtn) closeBtn.addEventListener("click", function () {
+      submit("close_farewell", {}, "重新封起来了。");
+    });
+  }
+
+  function render() {
+    if (!state) return;
+    statusLine.textContent = state.frozen
+      ? "已冻结 · " + (state.frozenBy || "") + " 停的，谁都写不进新东西"
+      : "共 " + (state.vows || []).length + " 条约定 · " + (state.fragments || []).length + " 块碎片 · " +
+        (state.dailyLetters || []).length + " 封日常信";
+    freezeBtn.textContent = state.frozen ? "解除冻结" : "冻结信箱";
+
+    Object.keys(panes).forEach(function (key) {
+      panes[key].hidden = key !== currentTab;
+    });
+    document.querySelectorAll(".tab").forEach(function (tab) {
+      tab.classList.toggle("on", tab.getAttribute("data-tab") === currentTab);
+    });
+
+    if (currentTab === "vow") renderVow();
+    if (currentTab === "frag") renderFrag();
+    if (currentTab === "letter") renderLetter();
+  }
+
+  function submit(action, payload, done) {
+    if (busy) return;
+    busy = true;
+    var body = { action: action };
+    if (payload) for (var key in payload) body[key] = payload[key];
+
+    api("POST", body).then(function (data) {
+      busy = false;
+      state = data;
+      render();
+      say(done || "好了。");
+    }).catch(function (error) {
+      busy = false;
+      if (error && error.needPassword) return showLock();
+      say(error.message || "没成功，再试一次。");
+    });
+  }
+
+  document.querySelectorAll(".tab").forEach(function (tab) {
+    tab.addEventListener("click", function () {
+      currentTab = tab.getAttribute("data-tab");
+      render();
+    });
+  });
+
+  freezeBtn.addEventListener("click", function () {
+    var frozen = state && state.frozen;
+    if (!frozen && !window.confirm("冻结之后，两个人都写不进新东西（旧的还在）。确定？")) return;
+    submit(frozen ? "unfreeze" : "freeze", {}, frozen ? "解冻了。" : "冻住了。");
+  });
+
+  document.getElementById("lockGo").addEventListener("click", tryUnlock);
+  document.getElementById("lockPass").addEventListener("keydown", function (event) {
+    if (event.key === "Enter") tryUnlock();
+  });
+
+  api("GET").then(function (data) {
+    state = data;
+    render();
+  }).catch(function (error) {
+    if (error && error.needPassword) {
+      statusLine.textContent = "锁着，等你输密码。";
+      return showLock();
+    }
+    statusLine.textContent = error.message || "读不到";
+  });
+})();
+</script>
+</body>
+</html>
