@@ -92,7 +92,26 @@
   </section>
   <div class="toast" id="toast"></div>
   <p class="hint">只有 qi 和 fan 登录后能看到这里。<br>冷战中写下的内容，对方看不见，和好后才一起拆。</p>
+
+  <section class="lock" id="lock" hidden>
+    <p class="lock-title">这个抽屉锁着</p>
+    <p class="lock-sub">输入你俩的私密密码，才能翻开。</p>
+    <input type="password" id="lockPass" maxlength="64" placeholder="私密密码" autocomplete="current-password">
+    <div class="lock-row"><button class="primary" id="lockGo" type="button">开锁</button></div>
+    <p class="lock-msg" id="lockMsg"></p>
+  </section>
 </main>
+<style>
+  .lock { position: fixed; inset: 0; display: grid; place-content: center; gap: 10px; padding: 26px;
+          background: rgba(247,243,235,.94); text-align: center; z-index: 20; }
+  .lock[hidden] { display: none; }
+  .lock-title { margin: 0; font: 700 22px "Songti SC","SimSun",serif; color: #23211d; }
+  .lock-sub { margin: 0; color: #746c60; font-size: 13px; }
+  .lock input { width: 220px; padding: 10px 12px; margin-top: 6px; border: 1px solid rgba(35,33,29,.22);
+                border-radius: 10px; background: #fffdf8; font-size: 14px; }
+  .lock-row { display: flex; justify-content: center; }
+  .lock-msg { margin: 0; min-height: 18px; color: #e85b37; font-size: 12px; }
+</style>
 
 <script>
 (function () {
@@ -108,11 +127,45 @@
     if (payload) options.body = JSON.stringify(payload);
     return fetch("/api/coldwar", options).then(function (response) {
       return response.json().then(function (data) {
+        if (data && data.needPassword) {
+          var locked = new Error(data.error || "需要私密密码");
+          locked.needPassword = true;
+          throw locked;
+        }
         if (!response.ok || !data || data.ok === false) {
           throw new Error((data && data.error) || "请求失败");
         }
         return data;
       });
+    });
+  }
+
+  function showLock(message) {
+    var lock = document.getElementById("lock");
+    if (!lock) return;
+    lock.hidden = false;
+    document.getElementById("lockMsg").textContent = message || "";
+    document.getElementById("lockPass").focus();
+  }
+
+  function tryUnlock() {
+    var pass = document.getElementById("lockPass").value;
+    if (!pass) return;
+    document.getElementById("lockGo").disabled = true;
+    fetch("/api/private/unlock", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
+      body: JSON.stringify({ password: pass })
+    }).then(function (response) {
+      return response.json().then(function (data) {
+        if (!response.ok || !data.ok) throw new Error((data && data.error) || "打不开");
+        document.getElementById("lockMsg").textContent = "开了。";
+        window.location.reload();
+      });
+    }).catch(function (error) {
+      document.getElementById("lockGo").disabled = false;
+      document.getElementById("lockMsg").textContent = error.message || "打不开";
     });
   }
 
@@ -229,14 +282,28 @@
     }).catch(function (error) {
       busy = false;
       for (var j = 0; j < buttons.length; j += 1) buttons[j].disabled = false;
+      if (error && error.needPassword) {
+        showLock();
+        return;
+      }
       say(error.message || "没成功，再试一次。");
     });
   }
+
+  document.getElementById("lockGo").addEventListener("click", tryUnlock);
+  document.getElementById("lockPass").addEventListener("keydown", function (event) {
+    if (event.key === "Enter") tryUnlock();
+  });
 
   api("GET").then(function (data) {
     state = data;
     render();
   }).catch(function (error) {
+    if (error && error.needPassword) {
+      card.innerHTML = '<div class="empty">这一页锁着，先在上面输入私密密码。</div>';
+      showLock();
+      return;
+    }
     card.innerHTML = '<div class="empty">' + escapeHtml(error.message || "读不到状态") + '<br>刷新一下试试。</div>';
   });
 })();
