@@ -64,6 +64,8 @@ export async function scanApps(rootDir) {
       tags: tags.length ? tags : [category],
       order: Number.isFinite(meta.order) ? meta.order : 999,
       added: typeof meta.added === "string" ? meta.added : null,
+      private: meta.private === true,
+      dynamic: meta.dynamic === true,
     });
   }
 
