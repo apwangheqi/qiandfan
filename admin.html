@@ -124,6 +124,39 @@
       font-weight: 600;
     }
 
+    .upload-drop {
+      margin-top: 17px;
+      padding: 26px 18px;
+      border: 1.5px dashed var(--line);
+      border-radius: 16px;
+      background: var(--paper-2);
+      color: var(--muted);
+      font-size: 12px;
+      text-align: center;
+      cursor: pointer;
+    }
+
+    .upload-drop.is-over {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+
+    .upload-pick {
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    .upload-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 11px 0;
+      border-top: 1px solid var(--line);
+      font-size: 12px;
+    }
+
+    .upload-row b { color: var(--ink); }
+
     .admin-grid {
       display: grid;
       grid-template-columns: minmax(280px, 0.82fr) minmax(0, 1.18fr);
@@ -510,6 +543,31 @@
           <div class="empty">正在读取账号…</div>
         </div>
       </section>
+
+      <section class="admin-card">
+        <h2>小程序上传工坊</h2>
+        <p class="admin-card-desc">
+          把整个小程序打包成 zip：根目录必须有 <code>app.json</code> 和 <code>index.html</code>。
+          需要密码就写 <code>"private": true</code>；需要后端接口可带 <code>api.mjs</code> 和 <code>schema.sql</code>。
+        </p>
+
+        <div class="upload-drop" id="dropZone" role="button" tabindex="0">
+          把 zip 拖到这里，或 <span class="upload-pick">选择文件</span>
+          <input type="file" id="zipFile" accept=".zip" hidden>
+        </div>
+
+        <div class="admin-field">
+          <label for="appId">文件夹英文名</label>
+          <input id="appId" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="例如：water" required>
+        </div>
+        <div class="admin-field">
+          <label for="uploadNote">备注（可空）</label>
+          <input id="uploadNote" type="text" maxlength="120" autocomplete="off" placeholder="这次上传了什么">
+        </div>
+        <button class="admin-submit" id="uploadButton" type="submit">提交并自动部署</button>
+        <p class="admin-message" id="uploadMessage" role="status"></p>
+        <div id="uploadList" aria-live="polite"></div>
+      </section>
     </div>
 
     <a class="admin-back" href="/dashboard"><span aria-hidden="true">←</span> 回到控制台</a>
@@ -547,10 +605,24 @@
     const createButton = document.getElementById("createButton");
     const createMessage = document.getElementById("createMessage");
     const refreshButton = document.getElementById("refreshButton");
+    const dropZone = document.getElementById("dropZone");
+    const zipFile = document.getElementById("zipFile");
+    const appIdInput = document.getElementById("appId");
+    const uploadNote = document.getElementById("uploadNote");
+    const uploadButton = document.getElementById("uploadButton");
+    const uploadMessage = document.getElementById("uploadMessage");
+    const uploadList = document.getElementById("uploadList");
+    let pickedArchive = null;
 
     function setMessage(text, kind = "") {
       createMessage.textContent = text;
       createMessage.className = `admin-message${kind ? ` is-${kind}` : ""}`;
+    }
+
+    function escapeHtml(value) {
+      return String(value == null ? "" : value).replace(/[&<>"']/g, (character) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+      })[character]);
     }
 
     async function readResponse(response) {
@@ -591,6 +663,114 @@
         refreshButton.disabled = false;
       }
     }
+
+    function setUploadMessage(text, kind = "") {
+      uploadMessage.textContent = text;
+      uploadMessage.className = `admin-message${kind ? ` is-${kind}` : ""}`;
+    }
+
+    function pickFile(file) {
+      if (!file) return;
+      if (!/\.zip$/i.test(file.name)) {
+        setUploadMessage("请选择 zip 压缩包。", "error");
+        return;
+      }
+      pickedArchive = file;
+      if (!appIdInput.value.trim()) {
+        appIdInput.value = file.name.replace(/\.zip$/i, "").toLowerCase().replace(/[^a-z0-9_-]/g, "-");
+      }
+      setUploadMessage(`已选：${file.name}（${Math.ceil(file.size / 1024)} KB）`, "ok");
+    }
+
+    dropZone.addEventListener("click", () => zipFile.click());
+    dropZone.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") zipFile.click();
+    });
+    zipFile.addEventListener("change", () => pickFile(zipFile.files[0]));
+    dropZone.addEventListener("dragover", (event) => {
+      event.preventDefault();
+      dropZone.classList.add("is-over");
+    });
+    dropZone.addEventListener("dragleave", () => dropZone.classList.remove("is-over"));
+    dropZone.addEventListener("drop", (event) => {
+      event.preventDefault();
+      dropZone.classList.remove("is-over");
+      pickFile(event.dataTransfer.files[0]);
+    });
+
+    async function loadUploads() {
+      try {
+        const response = await fetch("/api/admin/upload", {
+          cache: "no-store",
+          headers: { Accept: "application/json" },
+        });
+        const data = await readResponse(response);
+        renderUploads(data.uploads || []);
+      } catch (error) {
+        uploadList.innerHTML = `<div class="empty">${error.message}</div>`;
+      }
+    }
+
+    function renderUploads(uploads) {
+      uploadList.innerHTML = "";
+      if (!uploads.length) {
+        uploadList.innerHTML = '<div class="empty">还没有通过工坊上传过小程序。</div>';
+        return;
+      }
+      uploads.forEach((item) => {
+        const row = document.createElement("div");
+        row.className = "upload-row";
+        const left = document.createElement("div");
+        left.innerHTML = `<b>${escapeHtml(item.appId)}</b> · ${escapeHtml(item.actor)} · ${item.fileCount} 个文件`;
+        const right = document.createElement("div");
+        right.textContent = formatDate(item.createdAt);
+        row.append(left, right);
+        uploadList.append(row);
+      });
+    }
+
+    uploadButton.addEventListener("click", async () => {
+      const appId = appIdInput.value.trim().toLowerCase();
+      if (!/^[a-z0-9][a-z0-9_-]{1,31}$/.test(appId)) {
+        setUploadMessage("文件夹名需要 2–32 位小写字母、数字、下划线或连字符。", "error");
+        return;
+      }
+      if (!pickedArchive) {
+        setUploadMessage("先选择或拖入 zip 压缩包。", "error");
+        return;
+      }
+
+      uploadButton.disabled = true;
+      setUploadMessage("正在读取压缩包…");
+      try {
+        const base64 = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || "").split(",")[1] || "");
+          reader.onerror = () => reject(new Error("读取文件失败。"));
+          reader.readAsDataURL(pickedArchive);
+        });
+
+        const response = await fetch("/api/admin/upload", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({
+            appId,
+            archiveBase64: base64,
+            note: uploadNote.value.trim(),
+          }),
+        });
+        const data = await readResponse(response);
+        setUploadMessage(data.message || "已提交，等待自动部署。", "ok");
+        pickedArchive = null;
+        zipFile.value = "";
+        uploadNote.value = "";
+        loadUploads();
+      } catch (error) {
+        setUploadMessage(error.message, "error");
+      } finally {
+        uploadButton.disabled = false;
+      }
+    });
 
     function formatDate(value) {
       if (!value) return "";
@@ -746,6 +926,7 @@
 
     refreshButton.addEventListener("click", loadUsers);
     loadUsers();
+    loadUploads();
   </script>
 </body>
 </html>
