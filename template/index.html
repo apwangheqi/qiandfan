@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{APP_NAME}} · 一隅</title>
+  <meta name="description" content="{{APP_DESC}}">
+  <style>
+    :root {
+      --paper: #f7f3eb;
+      --card: #fffdf8;
+      --ink: #23211d;
+      --muted: #786f62;
+      --line: rgba(35, 33, 29, 0.14);
+      --accent: #e85b37;
+      --serif: "Songti SC", "STSong", "Noto Serif SC", "SimSun", Georgia, serif;
+      --sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+      --mono: "SFMono-Regular", "Cascadia Code", Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      min-height: 100vh;
+      margin: 0;
+      display: grid;
+      place-items: center;
+      padding: 24px 18px;
+      background: var(--paper);
+      color: var(--ink);
+      font-family: var(--sans);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .app {
+      width: min(560px, 100%);
+      padding: clamp(24px, 5vw, 40px);
+      border: 1px solid var(--line);
+      border-radius: 28px;
+      background: var(--card);
+      box-shadow: 0 24px 55px -45px rgba(45, 35, 22, 0.5);
+      text-align: center;
+    }
+
+    .eyebrow {
+      margin: 0 0 10px;
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 9px;
+      font-weight: 600;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+    }
+
+    h1 {
+      margin: 0;
+      font-family: var(--serif);
+      font-size: clamp(30px, 7vw, 42px);
+      line-height: 1.2;
+      letter-spacing: -0.03em;
+    }
+
+    .desc {
+      max-width: 30em;
+      margin: 12px auto 0;
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.8;
+    }
+
+    .counter {
+      display: grid;
+      place-items: center;
+      width: min(230px, 72vw);
+      aspect-ratio: 1;
+      margin: 28px auto 22px;
+      border: 1px solid var(--line);
+      border-radius: 50%;
+      background: radial-gradient(circle at 38% 30%, #f8d7ca, #f3e6d2 72%);
+    }
+
+    .count {
+      display: block;
+      font-family: var(--serif);
+      font-size: 78px;
+      line-height: 1;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .count-label {
+      display: block;
+      margin-top: 7px;
+      color: #7a5b4c;
+      font-size: 10px;
+      letter-spacing: 0.12em;
+    }
+
+    .actions {
+      display: flex;
+      justify-content: center;
+      gap: 9px;
+    }
+
+    button {
+      min-height: 46px;
+      padding: 0 22px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: transparent;
+      color: var(--ink);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 0.2s, background 0.2s, color 0.2s;
+    }
+
+    button:hover { transform: translateY(-2px); }
+
+    button.primary {
+      border-color: transparent;
+      background: var(--ink);
+      color: var(--paper);
+    }
+
+    button.primary:hover { background: var(--accent); color: #fff8ef; }
+
+    .hint {
+      margin: 22px 0 0;
+      padding-top: 16px;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 8px;
+      line-height: 1.8;
+      letter-spacing: 0.05em;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      * { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+    }
+  </style>
+</head>
+<body>
+  <main class="app">
+    <p class="eyebrow">A Small Thing / 一隅</p>
+    <h1>{{APP_NAME}}</h1>
+    <p class="desc">{{APP_DESC}}</p>
+
+    <div class="counter" aria-live="polite">
+      <div>
+        <span class="count" id="count">0</span>
+        <span class="count-label">今天按了几下</span>
+      </div>
+    </div>
+
+    <div class="actions">
+      <button class="primary" id="increment" type="button">按一下 +1</button>
+      <button id="reset" type="button">归零</button>
+    </div>
+
+    <p class="hint">这是模板里的小示例：数据会存在浏览器里。<br>把这块内容换成你真正想做的东西。</p>
+  </main>
+
+  <script>
+    (function () {
+      "use strict";
+      var KEY = "yiyu.{{APP_ID}}.count";
+      var countEl = document.getElementById("count");
+      var count = 0;
+
+      try {
+        count = Number(localStorage.getItem(KEY)) || 0;
+      } catch (error) {
+        count = 0;
+      }
+
+      function render() {
+        countEl.textContent = String(count);
+        try {
+          localStorage.setItem(KEY, String(count));
+        } catch (error) {}
+      }
+
+      document.getElementById("increment").addEventListener("click", function () {
+        count += 1;
+        render();
+      });
+
+      document.getElementById("reset").addEventListener("click", function () {
+        count = 0;
+        render();
+      });
+
+      render();
+    })();
+  </script>
+</body>
+</html>

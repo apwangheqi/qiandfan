@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>控制台 · 一隅</title>
+  <meta name="description" content="qi 和 fan 的私人控制台：AI 工坊与四个小程序。">
+  <meta name="theme-color" content="#f7f3eb">
+  <link rel="icon" href="./assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./assets/site.css">
+  <style>
+    .user-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 30px;
+      padding: 0 10px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      color: var(--muted);
+      font-family: var(--font-mono);
+      font-size: 9px;
+      letter-spacing: 0.06em;
+      white-space: nowrap;
+    }
+
+    .user-chip::before {
+      content: "";
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: var(--accent);
+    }
+
+    .user-chip[hidden] {
+      display: none;
+    }
+  </style>
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("yiyu.theme");
+        var dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+        document.documentElement.dataset.theme = saved || (dark ? "dark" : "light");
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+
+  <header class="site-header" id="siteHeader">
+    <div class="container nav">
+      <a class="brand" href="/dashboard" aria-label="一隅控制台">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 64 64" fill="none">
+            <circle cx="32" cy="26" r="12" fill="currentColor" opacity=".92"/>
+            <path d="M13 45c6-5 12-5 19 0s13 5 19 0" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>
+          </svg>
+        </span>
+        <span class="brand-text">
+          <span class="brand-name">一隅</span>
+          <span class="brand-sub">Yiyu Studio</span>
+        </span>
+      </a>
+
+      <div class="nav-right">
+        <nav class="nav-links" aria-label="主导航">
+          <a href="#apps" class="is-current">小程序</a>
+          <a href="workshop.html">工坊</a>
+          <a href="#about">关于</a>
+          <a href="/admin" data-owner-only hidden>后台</a>
+        </nav>
+        <span class="user-chip" data-session-user hidden></span>
+        <button class="icon-button theme-toggle" type="button" aria-label="切换深色模式" title="切换深色模式">
+          <svg class="moon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/>
+          </svg>
+          <svg class="sun" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <div class="eyebrow">
+            <span class="status-dot" aria-hidden="true"></span>
+            qi &amp; fan 的私人抽屉 · 持续上架中
+          </div>
+          <h1>
+            <span class="line">把脑子里的小念头，</span>
+            <span class="line">做成<em>能点开</em>的东西。</span>
+          </h1>
+          <p class="hero-lede">
+            这里是一隅，qi 和 fan 的数字抽屉。里面装着番茄钟、便签、转盘和白噪音——
+            <strong>都因为「要是有个这样的小东西就好了」而存在。</strong>
+            它们不是什么正经产品，但每个都能用。
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="#apps">
+              逛逛小程序 <span class="arrow" aria-hidden="true">↘</span>
+            </a>
+            <a class="btn btn-ghost" href="workshop.html">
+              用 AI 做一个 <span class="arrow" aria-hidden="true">→</span>
+            </a>
+          </div>
+          <p class="hero-note">登录一次，七天内都认得你。数据只留在这台设备上。</p>
+        </div>
+
+        <div class="hero-stage" aria-hidden="true">
+          <div class="stage-sun"></div>
+          <div class="stage-grid"></div>
+
+          <div class="stage-card">
+            <div class="stage-head">
+              <span>Today's Desk</span>
+              <span class="live-tag">LIVE</span>
+            </div>
+            <div class="stage-clock" id="heroClock">09:41</div>
+            <div class="stage-date" id="heroDate">十二月四日 · 星期五</div>
+            <div class="stage-divider"></div>
+            <div class="stage-mini-apps">
+              <div class="stage-mini">
+                <span class="mini-icon">🍅</span>
+                <b>专注一会儿</b>
+                <span>25:00</span>
+              </div>
+              <div class="stage-mini">
+                <span class="mini-icon">📝</span>
+                <b>脑子里有 4 条便签</b>
+                <span>NOTES</span>
+              </div>
+              <div class="stage-mini">
+                <span class="mini-icon">🌧</span>
+                <b>今天适合听雨</b>
+                <span class="stage-bars"><i></i><i></i><i></i><i></i></span>
+              </div>
+            </div>
+            <div class="stage-foot">
+              <span>一隅 · since 2026</span>
+              <span>No. 004</span>
+            </div>
+          </div>
+
+          <div class="float-card float-pomodoro">
+            <span class="float-emoji">🍅</span>
+            <span><b>25:00</b><small>专注模式</small></span>
+          </div>
+
+          <div class="float-card float-note">
+            「先做个小的。」
+            <span>— 今天的工作原则</span>
+          </div>
+
+          <svg class="spin-stamp" viewBox="0 0 100 100" aria-hidden="true">
+            <defs>
+              <path id="stampPath" d="M50,50 m-34,0 a34,34 0 1,1 68,0 a34,34 0 1,1 -68,0"/>
+            </defs>
+            <text fill="currentColor" font-size="7.4" font-family="ui-monospace, monospace" letter-spacing="2.4">
+              <textPath href="#stampPath">SMALL THINGS MATTER · 小东西也重要 ·</textPath>
+            </text>
+            <circle cx="50" cy="50" r="2.6" fill="#e85b37"/>
+          </svg>
+        </div>
+      </div>
+    </section>
+
+    <div class="marquee" aria-hidden="true">
+      <div class="marquee-track">
+        <div class="marquee-group">
+          <span>番茄钟</span><span>灵感便签</span><span>今天吃什么</span><span>白噪音</span><span>下一个脑洞</span><span>Made with AI</span>
+        </div>
+        <div class="marquee-group">
+          <span>番茄钟</span><span>灵感便签</span><span>今天吃什么</span><span>白噪音</span><span>下一个脑洞</span><span>Made with AI</span>
+        </div>
+      </div>
+    </div>
+
+    <section class="section" id="apps">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-title-wrap">
+            <p class="kicker">01 / My Little Apps</p>
+            <h2 class="section-title">小程序们<span class="count" id="appCount">04</span></h2>
+            <p class="section-desc">
+              每个都只解决一件很小的事。全部是纯前端网页，打开就能用；
+              数据存在浏览器里，关掉页面也不会丢。
+            </p>
+          </div>
+          <a class="btn btn-ghost btn-sm" href="workshop.html">我也想做一个 <span class="arrow" aria-hidden="true">→</span></a>
+        </div>
+
+        <div class="apps-toolbar" id="appFilters" aria-label="按类型筛选小程序">
+          <button class="filter-chip is-active" type="button" data-filter="all">全部</button>
+        </div>
+
+        <div class="apps-grid" id="appsGrid" aria-live="polite">
+          <div class="apps-empty">正在从小抽屉里拿东西…</div>
+        </div>
+
+        <div class="apps-footnote">
+          <span>收录规则很简单：有用，或者有趣。最好两者都有。</span>
+          <a href="workshop.html">把下一个放进来 <span aria-hidden="true">↗</span></a>
+        </div>
+      </div>
+    </section>
+
+    <section class="section about" id="about">
+      <div class="container about-grid">
+        <div>
+          <p class="kicker">02 / About This Corner</p>
+          <h2 class="about-title">一个普通人的<br><em>数字自留地。</em></h2>
+        </div>
+        <div>
+          <p class="about-lead">
+            互联网很大，但我只想要一个<strong>小小的、自己说了算的角落</strong>。
+            不用追热点，不用做增长，也不用解释为什么一个番茄钟要做得这么好看。
+          </p>
+          <p class="about-copy">
+            一隅起初只是几个散落在电脑里的 HTML 文件。后来我想，不如给它们做一个家：
+            一个能点开、能分享、能继续往里放东西的地方。于是有了这个站。
+            现在，它是一间还在装修的小店——灯是亮的，门也开着。
+          </p>
+
+          <div class="facts">
+            <div class="fact"><b>04</b><span>个小程序已上架</span></div>
+            <div class="fact"><b>∞</b><span>个脑洞排队中</span></div>
+            <div class="fact"><b>0</b><span>条广告与追踪器</span></div>
+          </div>
+
+          <blockquote class="manifesto">
+            「做小东西不需要宏大理由。它只要在某一个瞬间，刚好帮上你的忙。」
+            <cite>— 这里唯一的策展标准</cite>
+          </blockquote>
+        </div>
+      </div>
+    </section>
+
+    <section class="cta-section">
+      <div class="container">
+        <div class="cta">
+          <p class="kicker">03 / The Workshop</p>
+          <h2>下一件小东西，<br>让 <em>AI</em> 陪你做。</h2>
+          <p>
+            你不需要会写代码。把想法说给 AI 听，再让它按「一隅」的规矩写成一个网页，
+            丢进 <strong>apps/</strong> 文件夹，刷新页面，它就出现在上面了。
+            工坊里有一份可以直接复制的提示词。
+          </p>
+          <div class="cta-actions">
+            <a class="btn btn-light" href="workshop.html">去 AI 工坊看看 <span class="arrow" aria-hidden="true">→</span></a>
+            <a class="btn btn-ghost" href="#apps">先随便逛逛</a>
+          </div>
+          <div class="cta-stamp" aria-hidden="true">AI<br>READY<br>✳</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-grid">
+      <div class="footer-left">
+        <span class="footer-mark" aria-hidden="true">隅</span>
+        <div class="footer-meta">
+          <b>一隅 · YIYU STUDIO</b>
+          © 2026 · 用 HTML、CSS 和一点闲心手搓
+        </div>
+      </div>
+      <div class="footer-right">
+        <a href="/admin" data-owner-only hidden>管理后台</a>
+        <span class="footer-clock" id="footerClock">--:--:--</span>
+        <a href="#main">回到顶部 ↑</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="./assets/home.js" type="module"></script>
+</body>
+</html>

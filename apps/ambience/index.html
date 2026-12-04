@@ -1,0 +1,1406 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>声音避难所 · 一隅</title>
+  <meta name="description" content="雨、海浪和炉火，全部由浏览器实时合成。戴上耳机，给自己一小段安静。">
+  <link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
+  <style>
+    :root {
+      --bg: #101815;
+      --bg-2: #142019;
+      --card: rgba(247, 243, 235, 0.04);
+      --text: #eee9dd;
+      --muted: #9aa79d;
+      --faint: #6c7a70;
+      --line: rgba(238, 233, 221, 0.12);
+      --line-strong: rgba(238, 233, 221, 0.22);
+      --cream: #f4efe3;
+      --glow: #8ec1d0;
+      --serif: "Songti SC", "STSong", "Noto Serif SC", "SimSun", Georgia, serif;
+      --sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+      --mono: "SFMono-Regular", "Cascadia Code", Consolas, monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html {
+      min-width: 320px;
+    }
+
+    body {
+      min-height: 100vh;
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+
+    body::before {
+      content: "";
+      position: fixed;
+      top: -260px;
+      right: -180px;
+      width: 780px;
+      height: 780px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(142, 193, 208, 0.12), transparent 65%);
+      pointer-events: none;
+      transition: background 0.8s;
+    }
+
+    body::after {
+      content: "";
+      position: fixed;
+      left: -220px;
+      bottom: -280px;
+      width: 700px;
+      height: 700px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(232, 164, 119, 0.07), transparent 66%);
+      pointer-events: none;
+    }
+
+    button,
+    input {
+      font: inherit;
+      color: inherit;
+    }
+
+    button {
+      cursor: pointer;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--glow);
+      outline-offset: 3px;
+    }
+
+    .page {
+      position: relative;
+      z-index: 1;
+      width: min(1120px, 100%);
+      margin: 0 auto;
+      padding: clamp(24px, 4vw, 44px) clamp(16px, 3.4vw, 34px) 34px;
+    }
+
+    .top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 26px;
+    }
+
+    .eyebrow {
+      margin: 0 0 7px;
+      color: var(--faint);
+      font-family: var(--mono);
+      font-size: 9px;
+      font-weight: 600;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+    }
+
+    h1 {
+      margin: 0;
+      font-family: var(--serif);
+      font-size: clamp(30px, 4.4vw, 42px);
+      font-weight: 700;
+      line-height: 1.18;
+      letter-spacing: -0.03em;
+    }
+
+    .sub {
+      max-width: 34em;
+      margin: 10px 0 0;
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.8;
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      flex: 0 0 auto;
+      margin-top: 2px;
+      padding: 8px 12px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 8px;
+      font-weight: 600;
+      letter-spacing: 0.12em;
+    }
+
+    .status-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--faint);
+      transition: background 0.3s;
+    }
+
+    body[data-playing="true"] .status-dot {
+      background: var(--glow);
+      box-shadow: 0 0 0 3px rgba(142, 193, 208, 0.12);
+      animation: statusPulse 2.4s ease-out infinite;
+    }
+
+    body[data-playing="true"] .status-pill {
+      color: var(--text);
+      border-color: rgba(142, 193, 208, 0.28);
+    }
+
+    @keyframes statusPulse {
+      0% {
+        box-shadow: 0 0 0 0 rgba(142, 193, 208, 0.3);
+      }
+      70%,
+      100% {
+        box-shadow: 0 0 0 7px rgba(142, 193, 208, 0);
+      }
+    }
+
+    .main-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 348px;
+      gap: clamp(26px, 5vw, 58px);
+      align-items: center;
+      margin-top: clamp(20px, 3.4vw, 32px);
+    }
+
+    .player {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      min-width: 0;
+    }
+
+    .orb-wrap {
+      position: relative;
+      width: min(420px, 76vw);
+      aspect-ratio: 1;
+    }
+
+    .orb {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      border: 1px solid rgba(238, 233, 221, 0.1);
+      border-radius: 50%;
+      background:
+        radial-gradient(circle at 50% 42%, rgba(142, 193, 208, 0.1), transparent 55%),
+        radial-gradient(circle at 50% 50%, #17251d, #0d1512 72%);
+      box-shadow: 0 0 90px -28px var(--glow), inset 0 0 70px rgba(0, 0, 0, 0.35);
+      transition: box-shadow 0.8s, border-color 0.8s;
+    }
+
+    .orb::after {
+      content: "";
+      position: absolute;
+      inset: 13px;
+      border: 1px dashed rgba(238, 233, 221, 0.08);
+      border-radius: 50%;
+      pointer-events: none;
+    }
+
+    body[data-playing="true"] .orb {
+      border-color: rgba(238, 233, 221, 0.17);
+      box-shadow: 0 0 110px -22px var(--glow), inset 0 0 70px rgba(0, 0, 0, 0.35);
+      animation: orbBreathe 7s ease-in-out infinite;
+    }
+
+    @keyframes orbBreathe {
+      0%,
+      100% {
+        transform: scale(1);
+      }
+      50% {
+        transform: scale(1.012);
+      }
+    }
+
+    .orb-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      border-radius: 50%;
+    }
+
+    .master-play {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      z-index: 3;
+      display: grid;
+      place-items: center;
+      width: 92px;
+      height: 92px;
+      padding: 0;
+      border: 0;
+      border-radius: 50%;
+      background: rgba(244, 239, 227, 0.94);
+      color: #142019;
+      box-shadow: 0 12px 30px -12px rgba(0, 0, 0, 0.65), 0 0 0 8px rgba(244, 239, 227, 0.04);
+      transform: translate(-50%, -50%);
+      transition: transform 0.25s ease, background 0.25s, color 0.25s;
+    }
+
+    .master-play:hover {
+      background: var(--glow);
+      transform: translate(-50%, -50%) scale(1.05);
+    }
+
+    .master-play:active {
+      transform: translate(-50%, -50%) scale(0.98);
+    }
+
+    .master-play svg {
+      width: 28px;
+      height: 28px;
+    }
+
+    .master-play .pause-icon {
+      display: none;
+    }
+
+    .master-play .play-icon {
+      display: block;
+      margin-left: 4px;
+    }
+
+    body[data-playing="true"] .master-play .pause-icon {
+      display: block;
+    }
+
+    body[data-playing="true"] .master-play .play-icon {
+      display: none;
+    }
+
+    .player-caption {
+      margin-top: 24px;
+      text-align: center;
+    }
+
+    .player-caption .now {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      font-family: var(--serif);
+      font-size: 19px;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+    }
+
+    .player-caption .now::before {
+      content: "";
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: var(--glow);
+    }
+
+    .player-caption p {
+      margin: 4px 0 0;
+      color: var(--muted);
+      font-size: 11px;
+      line-height: 1.7;
+    }
+
+    .player-hint {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      margin-top: 14px;
+      padding: 7px 12px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      color: var(--faint);
+      font-family: var(--mono);
+      font-size: 9px;
+      letter-spacing: 0.07em;
+    }
+
+    .player-hint .dot {
+      width: 4px;
+      height: 4px;
+      border-radius: 50%;
+      background: var(--glow);
+    }
+
+    .panel {
+      padding: 22px;
+      border: 1px solid var(--line);
+      border-radius: 26px;
+      background: rgba(247, 243, 235, 0.035);
+      -webkit-backdrop-filter: blur(14px);
+      backdrop-filter: blur(14px);
+      box-shadow: 0 30px 70px -55px rgba(0, 0, 0, 0.9);
+    }
+
+    .panel-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 12px;
+      padding: 0 2px;
+    }
+
+    .panel-head h2 {
+      margin: 0;
+      font-family: var(--serif);
+      font-size: 19px;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+    }
+
+    .panel-head span {
+      color: var(--faint);
+      font-family: var(--mono);
+      font-size: 8px;
+      letter-spacing: 0.12em;
+    }
+
+    .layer {
+      --layer: #8ec1d0;
+      --layer-bg: rgba(142, 193, 208, 0.11);
+      padding: 13px;
+      border: 1px solid transparent;
+      border-radius: 15px;
+      transition: background 0.3s, border-color 0.3s;
+    }
+
+    .layer + .layer {
+      margin-top: 5px;
+    }
+
+    .layer[data-layer="waves"] {
+      --layer: #9cbfa8;
+      --layer-bg: rgba(156, 191, 168, 0.11);
+    }
+
+    .layer[data-layer="fire"] {
+      --layer: #e8a477;
+      --layer-bg: rgba(232, 164, 119, 0.11);
+    }
+
+    .layer[data-on="true"] {
+      border-color: var(--line);
+      background: rgba(247, 243, 235, 0.035);
+    }
+
+    .layer-head {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .layer-emoji {
+      display: grid;
+      place-items: center;
+      width: 38px;
+      height: 38px;
+      flex: 0 0 auto;
+      border-radius: 11px;
+      background: var(--layer-bg);
+      font-size: 18px;
+      line-height: 1;
+    }
+
+    .layer-name {
+      min-width: 0;
+    }
+
+    .layer-name b {
+      display: block;
+      font-size: 13px;
+      font-weight: 600;
+      line-height: 1.3;
+    }
+
+    .layer-name span {
+      display: block;
+      margin-top: 2px;
+      overflow: hidden;
+      color: var(--faint);
+      font-size: 10px;
+      line-height: 1.4;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .switch {
+      position: relative;
+      width: 40px;
+      height: 23px;
+      flex: 0 0 auto;
+      margin-left: auto;
+      padding: 0;
+      border: 1px solid var(--line-strong);
+      border-radius: 999px;
+      background: rgba(247, 243, 235, 0.04);
+      transition: background 0.25s, border-color 0.25s;
+    }
+
+    .switch::after {
+      content: "";
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      width: 15px;
+      height: 15px;
+      border-radius: 50%;
+      background: var(--faint);
+      transition: transform 0.25s ease, background 0.25s;
+    }
+
+    .switch[aria-checked="true"] {
+      border-color: transparent;
+      background: var(--layer);
+    }
+
+    .switch[aria-checked="true"]::after {
+      background: #101815;
+      transform: translateX(17px);
+    }
+
+    .switch:hover {
+      border-color: var(--line-strong);
+    }
+
+    .layer-volume {
+      display: grid;
+      grid-template-columns: 20px 1fr 24px;
+      gap: 8px;
+      align-items: center;
+      margin-top: 10px;
+      padding: 0 2px 0 48px;
+    }
+
+    .layer-volume .vol-label,
+    .layer-volume .vol-value {
+      color: var(--faint);
+      font-family: var(--mono);
+      font-size: 8px;
+      letter-spacing: 0.05em;
+    }
+
+    .layer-volume .vol-value {
+      text-align: right;
+    }
+
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 3px;
+      margin: 0;
+      border-radius: 999px;
+      background: linear-gradient(
+        to right,
+        var(--layer) 0%,
+        var(--layer) var(--fill, 50%),
+        rgba(247, 243, 235, 0.13) var(--fill, 50%),
+        rgba(247, 243, 235, 0.13) 100%
+      );
+      outline: none;
+      cursor: pointer;
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 12px;
+      height: 12px;
+      border: 3px solid var(--bg-2);
+      border-radius: 50%;
+      background: var(--layer);
+      box-shadow: 0 0 0 1px var(--line-strong);
+    }
+
+    input[type="range"]::-moz-range-thumb {
+      width: 10px;
+      height: 10px;
+      border: 2px solid var(--bg-2);
+      border-radius: 50%;
+      background: var(--layer);
+    }
+
+    input[type="range"]:disabled {
+      cursor: not-allowed;
+      opacity: 0.35;
+    }
+
+    .sleep {
+      margin-top: 14px;
+      padding: 15px 13px 13px;
+      border-top: 1px solid var(--line);
+    }
+
+    .sleep-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .sleep-head b {
+      font-size: 11px;
+      font-weight: 600;
+    }
+
+    .sleep-head span {
+      color: var(--faint);
+      font-family: var(--mono);
+      font-size: 8px;
+      letter-spacing: 0.04em;
+    }
+
+    .sleep-chips {
+      display: flex;
+      gap: 5px;
+      margin-top: 10px;
+    }
+
+    .sleep-chip {
+      flex: 1;
+      min-height: 30px;
+      padding: 0 4px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: transparent;
+      color: var(--muted);
+      font-size: 9px;
+      transition: background 0.2s, color 0.2s, border-color 0.2s;
+    }
+
+    .sleep-chip:hover {
+      border-color: var(--line-strong);
+      color: var(--text);
+    }
+
+    .sleep-chip[aria-pressed="true"] {
+      border-color: transparent;
+      background: var(--cream);
+      color: #142019;
+      font-weight: 600;
+    }
+
+    .sleep-note {
+      margin: 8px 0 0;
+      color: var(--faint);
+      font-size: 9px;
+      line-height: 1.6;
+    }
+
+    .panel-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-top: 14px;
+      padding: 12px 4px 0;
+      border-top: 1px solid var(--line);
+      color: var(--faint);
+      font-family: var(--mono);
+      font-size: 8px;
+      letter-spacing: 0.05em;
+    }
+
+    .foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      margin-top: 24px;
+      padding-top: 15px;
+      border-top: 1px solid var(--line);
+      color: var(--faint);
+      font-family: var(--mono);
+      font-size: 9px;
+      letter-spacing: 0.06em;
+    }
+
+    @media (max-width: 960px) {
+      .main-grid {
+        grid-template-columns: 1fr;
+        gap: 30px;
+      }
+
+      .panel {
+        width: min(560px, 100%);
+        margin: 0 auto;
+      }
+
+      .orb-wrap {
+        width: min(390px, 78vw);
+      }
+    }
+
+    @media (max-width: 560px) {
+      .page {
+        padding: 22px 14px 28px;
+      }
+
+      .top {
+        flex-direction: column;
+        gap: 12px;
+      }
+
+      .status-pill {
+        margin-top: 0;
+      }
+
+      .main-grid {
+        margin-top: 18px;
+      }
+
+      .orb-wrap {
+        width: min(330px, 82vw);
+      }
+
+      .master-play {
+        width: 78px;
+        height: 78px;
+      }
+
+      .master-play svg {
+        width: 24px;
+        height: 24px;
+      }
+
+      .player-caption {
+        margin-top: 20px;
+      }
+
+      .panel {
+        padding: 17px;
+        border-radius: 21px;
+      }
+
+      .layer {
+        padding: 11px;
+      }
+
+      .layer-volume {
+        padding-left: 48px;
+      }
+
+      .foot {
+        align-items: flex-start;
+        flex-direction: column;
+        gap: 7px;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *,
+      *::before,
+      *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
+  </style>
+</head>
+<body data-playing="false">
+  <main class="page">
+    <header class="top">
+      <div>
+        <p class="eyebrow">Sound Shelter / 一隅</p>
+        <h1>声音避难所</h1>
+        <p class="sub">雨、海浪和炉火，全部由浏览器实时合成。戴上耳机，给自己一小段安静。</p>
+      </div>
+      <div class="status-pill"><span class="status-dot" aria-hidden="true"></span><span id="statusText">STANDBY</span></div>
+    </header>
+
+    <div class="main-grid">
+      <section class="player" aria-label="声音播放器">
+        <div class="orb-wrap">
+          <div class="orb">
+            <canvas class="orb-canvas" id="visualizer" role="img" aria-label="随声音变化的动态波纹"></canvas>
+          </div>
+          <button class="master-play" id="playBtn" type="button" aria-label="开始播放声音">
+            <svg class="play-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.2v13.6a1 1 0 0 0 1.53.85l10.4-6.8a1 1 0 0 0 0-1.7L9.53 4.35A1 1 0 0 0 8 5.2Z"/></svg>
+            <svg class="pause-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4.2" height="16" rx="1.2"/><rect x="13.8" y="4" width="4.2" height="16" rx="1.2"/></svg>
+          </button>
+        </div>
+
+        <div class="player-caption">
+          <div class="now" id="nowPlaying">还没有开始</div>
+          <p id="playerSub">点中间的圆钮，让房间安静下来。</p>
+        </div>
+        <div class="player-hint"><span class="dot" aria-hidden="true"></span><span id="playerHint">HEADPHONES RECOMMENDED · 建议戴耳机</span></div>
+      </section>
+
+      <aside class="panel" aria-label="声音设置">
+        <div class="panel-head">
+          <h2>声音图层</h2>
+          <span>MIX IT YOURSELF</span>
+        </div>
+
+        <div class="layer" data-layer="rain" data-on="true">
+          <div class="layer-head">
+            <span class="layer-emoji" aria-hidden="true">🌧</span>
+            <div class="layer-name"><b>雨</b><span>窗边细密、连绵的雨</span></div>
+            <button class="switch" type="button" role="switch" aria-checked="true" aria-label="开关雨声"></button>
+          </div>
+          <div class="layer-volume">
+            <span class="vol-label">VOL</span>
+            <input type="range" min="0" max="100" value="55" step="1" aria-label="雨声音量">
+            <span class="vol-value">55</span>
+          </div>
+        </div>
+
+        <div class="layer" data-layer="waves" data-on="true">
+          <div class="layer-head">
+            <span class="layer-emoji" aria-hidden="true">🌊</span>
+            <div class="layer-name"><b>海浪</b><span>一阵来、一阵走的浪</span></div>
+            <button class="switch" type="button" role="switch" aria-checked="true" aria-label="开关海浪声"></button>
+          </div>
+          <div class="layer-volume">
+            <span class="vol-label">VOL</span>
+            <input type="range" min="0" max="100" value="38" step="1" aria-label="海浪声音量">
+            <span class="vol-value">38</span>
+          </div>
+        </div>
+
+        <div class="layer" data-layer="fire" data-on="false">
+          <div class="layer-head">
+            <span class="layer-emoji" aria-hidden="true">🔥</span>
+            <div class="layer-name"><b>炉火</b><span>偶尔噼啪一声的柴火</span></div>
+            <button class="switch" type="button" role="switch" aria-checked="false" aria-label="开关炉火声"></button>
+          </div>
+          <div class="layer-volume">
+            <span class="vol-label">VOL</span>
+            <input type="range" min="0" max="100" value="32" step="1" aria-label="炉火声音量">
+            <span class="vol-value">32</span>
+          </div>
+        </div>
+
+        <div class="sleep">
+          <div class="sleep-head"><b>睡眠定时</b><span id="sleepLabel">未开启</span></div>
+          <div class="sleep-chips" role="group" aria-label="睡眠定时">
+            <button class="sleep-chip" type="button" data-min="0" aria-pressed="true">关闭</button>
+            <button class="sleep-chip" type="button" data-min="15" aria-pressed="false">15 分钟</button>
+            <button class="sleep-chip" type="button" data-min="30" aria-pressed="false">30 分钟</button>
+            <button class="sleep-chip" type="button" data-min="60" aria-pressed="false">60 分钟</button>
+          </div>
+          <p class="sleep-note">到点自动暂停。暂停播放时，倒计时也会暂停。</p>
+        </div>
+
+        <div class="panel-foot">
+          <span>WEB AUDIO · NO FILES</span>
+          <span>数据不上传</span>
+        </div>
+      </aside>
+    </div>
+
+    <footer class="foot">
+      <span>所有声音由振荡器和噪声实时合成，没有音频文件。</span>
+      <span>音量从轻开始 · 保护耳朵</span>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      "use strict";
+
+      var KEY = "yiyu.ambience.v1";
+      var LAYERS = {
+        rain: { trim: 0.34, label: "雨声" },
+        waves: { trim: 0.4, label: "海浪" },
+        fire: { trim: 0.3, label: "炉火" }
+      };
+      var COLORS = { rain: "#8ec1d0", waves: "#9cbfa8", fire: "#e8a477" };
+      var DEFAULTS = {
+        rain: { on: true, volume: 55 },
+        waves: { on: true, volume: 38 },
+        fire: { on: false, volume: 32 }
+      };
+
+      var canvas = document.getElementById("visualizer");
+      var ctx2d = canvas.getContext("2d");
+      var playBtn = document.getElementById("playBtn");
+      var statusText = document.getElementById("statusText");
+      var nowPlaying = document.getElementById("nowPlaying");
+      var playerSub = document.getElementById("playerSub");
+      var playerHint = document.getElementById("playerHint");
+      var sleepLabel = document.getElementById("sleepLabel");
+      var sleepChips = Array.prototype.slice.call(document.querySelectorAll(".sleep-chip"));
+      var layerEls = Array.prototype.slice.call(document.querySelectorAll(".layer"));
+
+      var state = loadState();
+      var playing = false;
+      var audioCtx = null;
+      var graph = {};
+      var crackleTimer = 0;
+      var saveTimer = 0;
+      var visualSize = 0;
+      var analyserData = new Uint8Array(128);
+      var sleepChoice = 0;
+      var sleepEndAt = 0;
+      var sleepRemaining = 0;
+      var sleepExpired = false;
+
+      function loadState() {
+        var merged = {};
+        Object.keys(DEFAULTS).forEach(function (name) {
+          merged[name] = { on: DEFAULTS[name].on, volume: DEFAULTS[name].volume };
+        });
+
+        try {
+          var parsed = JSON.parse(localStorage.getItem(KEY) || "null");
+          if (parsed && parsed.layers && typeof parsed.layers === "object") {
+            Object.keys(merged).forEach(function (name) {
+              var saved = parsed.layers[name];
+              if (!saved || typeof saved !== "object") return;
+              merged[name].on = saved.on !== false;
+              if (Number.isFinite(saved.volume)) merged[name].volume = Math.max(0, Math.min(100, Math.round(saved.volume)));
+            });
+          }
+        } catch (error) {}
+
+        return merged;
+      }
+
+      function scheduleSave() {
+        window.clearTimeout(saveTimer);
+        saveTimer = window.setTimeout(function () {
+          try {
+            localStorage.setItem(KEY, JSON.stringify({ layers: state }));
+          } catch (error) {}
+        }, 250);
+      }
+
+      function activeNames() {
+        return Object.keys(LAYERS).filter(function (name) {
+          return state[name].on;
+        });
+      }
+
+      function hasActive() {
+        return activeNames().length > 0;
+      }
+
+      function gainFor(name) {
+        var volume = state[name].volume / 100;
+        return state[name].on ? Math.pow(volume, 1.45) * LAYERS[name].trim : 0;
+      }
+
+      function applyGain(name, immediate) {
+        var layer = graph[name];
+        if (!layer || !audioCtx) return;
+        var target = gainFor(name);
+        if (immediate) {
+          layer.volume.gain.setValueAtTime(target, audioCtx.currentTime);
+        } else {
+          layer.volume.gain.setTargetAtTime(target, audioCtx.currentTime, 0.08);
+        }
+      }
+
+      function syncAllGains(immediate) {
+        Object.keys(LAYERS).forEach(function (name) {
+          applyGain(name, immediate);
+        });
+      }
+
+      function updateGlow() {
+        var names = activeNames();
+        var primary = names[0] || "rain";
+        document.documentElement.style.setProperty("--glow", COLORS[primary] || COLORS.rain);
+      }
+
+      function renderLayerCards() {
+        layerEls.forEach(function (card) {
+          var name = card.dataset.layer;
+          var layer = state[name];
+          var toggle = card.querySelector(".switch");
+          var range = card.querySelector('input[type="range"]');
+          var output = card.querySelector(".vol-value");
+
+          card.dataset.on = layer.on ? "true" : "false";
+          toggle.setAttribute("aria-checked", layer.on ? "true" : "false");
+          range.value = String(layer.volume);
+          range.style.setProperty("--fill", layer.volume + "%");
+          output.textContent = String(layer.volume);
+        });
+      }
+
+      function formatSleep(ms) {
+        var total = Math.max(0, Math.ceil(ms / 1000));
+        return String(Math.floor(total / 60)).padStart(2, "0") + ":" + String(total % 60).padStart(2, "0");
+      }
+
+      function updateSleepLabel() {
+        if (sleepExpired) {
+          sleepLabel.textContent = "时间到，已暂停";
+          return;
+        }
+        if (sleepChoice === 0) {
+          sleepLabel.textContent = "未开启";
+          return;
+        }
+        if (playing && sleepEndAt > 0) {
+          sleepLabel.textContent = formatSleep(sleepEndAt - Date.now()) + " 后暂停";
+        } else {
+          sleepLabel.textContent = sleepChoice + " 分钟 · 播放时计时";
+        }
+      }
+
+      function updateUI() {
+        var names = activeNames();
+        document.body.dataset.playing = playing ? "true" : "false";
+        statusText.textContent = playing ? "PLAYING" : "STANDBY";
+        playBtn.setAttribute("aria-label", playing ? "暂停声音" : "开始播放声音");
+        updateGlow();
+
+        if (names.length === 0) {
+          nowPlaying.textContent = "所有声音都关掉了";
+          playerSub.textContent = "打开右边任意一个声音图层，再按播放。";
+        } else {
+          var label = names.map(function (name) { return LAYERS[name].label; }).join(" + ");
+          nowPlaying.textContent = playing ? label : "准备好了：" + label;
+          playerSub.textContent = playing
+            ? "正在播放 · 可以随时增加或减少一层声音。"
+            : "点中间的圆钮，让房间安静下来。";
+        }
+
+        if (sleepExpired) {
+          playerHint.textContent = "SLEEP TIMER ENDED · 已自动暂停";
+        } else if (playing) {
+          playerHint.textContent = "PLAYING · 音量从轻开始，保护耳朵";
+        } else {
+          playerHint.textContent = "HEADPHONES RECOMMENDED · 建议戴耳机";
+        }
+
+        updateSleepLabel();
+      }
+
+      function createNoiseBuffer(seconds, type) {
+        var length = Math.floor(audioCtx.sampleRate * seconds);
+        var buffer = audioCtx.createBuffer(2, length, audioCtx.sampleRate);
+
+        for (var channel = 0; channel < buffer.numberOfChannels; channel += 1) {
+          var data = buffer.getChannelData(channel);
+          var brown = 0;
+          for (var i = 0; i < length; i += 1) {
+            var white = Math.random() * 2 - 1;
+            if (type === "brown") {
+              brown = (brown + 0.02 * white) / 1.02;
+              data[i] = Math.max(-1, Math.min(1, brown * 3.5));
+            } else {
+              data[i] = white;
+            }
+          }
+        }
+
+        return buffer;
+      }
+
+      function makeSource(buffer, offset) {
+        var source = audioCtx.createBufferSource();
+        source.buffer = buffer;
+        source.loop = true;
+        source.start(0, offset || 0);
+        return source;
+      }
+
+      function initAudio() {
+        var AudioCtor = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtor) {
+          playerSub.textContent = "这个浏览器不支持 Web Audio，换一个浏览器试试。";
+          return false;
+        }
+
+        audioCtx = new AudioCtor();
+        var master = audioCtx.createGain();
+        master.gain.value = 0.82;
+        var analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 512;
+        analyser.smoothingTimeConstant = 0.84;
+        master.connect(analyser);
+        analyser.connect(audioCtx.destination);
+        analyserData = new Uint8Array(analyser.frequencyBinCount);
+
+        var white = createNoiseBuffer(3, "white");
+        var brown = createNoiseBuffer(3, "brown");
+
+        // 雨：白噪声经过高低通，再叠一层带通噪声做出细密的颗粒感。
+        var rainGain = audioCtx.createGain();
+        rainGain.gain.value = 0;
+        rainGain.connect(master);
+
+        var rainSource = makeSource(white, Math.random() * 2);
+        var rainHighpass = audioCtx.createBiquadFilter();
+        rainHighpass.type = "highpass";
+        rainHighpass.frequency.value = 520;
+        rainHighpass.Q.value = 0.6;
+        var rainLowpass = audioCtx.createBiquadFilter();
+        rainLowpass.type = "lowpass";
+        rainLowpass.frequency.value = 7600;
+        rainSource.connect(rainHighpass);
+        rainHighpass.connect(rainLowpass);
+        rainLowpass.connect(rainGain);
+
+        var rainDetail = makeSource(white, Math.random() * 2);
+        var detailFilter = audioCtx.createBiquadFilter();
+        detailFilter.type = "bandpass";
+        detailFilter.frequency.value = 2400;
+        detailFilter.Q.value = 0.7;
+        var detailGain = audioCtx.createGain();
+        detailGain.gain.value = 0.35;
+        rainDetail.connect(detailFilter);
+        detailFilter.connect(detailGain);
+        detailGain.connect(rainGain);
+
+        // 海浪：棕噪声经过低通，再用 0.075Hz 的 LFO 推拉音量。
+        var wavesGain = audioCtx.createGain();
+        wavesGain.gain.value = 0;
+        wavesGain.connect(master);
+
+        var wavesSource = makeSource(brown, Math.random() * 2);
+        var wavesLowpass = audioCtx.createBiquadFilter();
+        wavesLowpass.type = "lowpass";
+        wavesLowpass.frequency.value = 520;
+        wavesLowpass.Q.value = 0.4;
+        var waveSwell = audioCtx.createGain();
+        waveSwell.gain.value = 0.6;
+        wavesSource.connect(wavesLowpass);
+        wavesLowpass.connect(waveSwell);
+        waveSwell.connect(wavesGain);
+
+        var lfo = audioCtx.createOscillator();
+        lfo.type = "sine";
+        lfo.frequency.value = 0.075;
+        var lfoDepth = audioCtx.createGain();
+        lfoDepth.gain.value = 0.3;
+        lfo.connect(lfoDepth);
+        lfoDepth.connect(waveSwell.gain);
+        lfo.start();
+
+        // 炉火：低沉的棕噪声作底，噼啪声由短促的带通噪声单独调度。
+        var fireGain = audioCtx.createGain();
+        fireGain.gain.value = 0;
+        fireGain.connect(master);
+
+        var fireSource = makeSource(brown, Math.random() * 2);
+        var fireLowpass = audioCtx.createBiquadFilter();
+        fireLowpass.type = "lowpass";
+        fireLowpass.frequency.value = 300;
+        var fireHighpass = audioCtx.createBiquadFilter();
+        fireHighpass.type = "highpass";
+        fireHighpass.frequency.value = 70;
+        fireSource.connect(fireHighpass);
+        fireHighpass.connect(fireLowpass);
+        fireLowpass.connect(fireGain);
+
+        graph = {
+          master: master,
+          analyser: analyser,
+          white: white,
+          rain: { volume: rainGain },
+          waves: { volume: wavesGain },
+          fire: { volume: fireGain }
+        };
+
+        analyserData = new Uint8Array(analyser.frequencyBinCount);
+        syncAllGains(true);
+        return true;
+      }
+
+      function playCrackle() {
+        if (!audioCtx || !graph.fire || !playing) return;
+
+        var now = audioCtx.currentTime + 0.01;
+        var source = audioCtx.createBufferSource();
+        source.buffer = graph.white;
+
+        var filter = audioCtx.createBiquadFilter();
+        filter.type = "bandpass";
+        filter.frequency.value = 750 + Math.random() * 2400;
+        filter.Q.value = 0.9;
+
+        var gain = audioCtx.createGain();
+        var peak = 0.07 + Math.random() * 0.13;
+        var length = 0.05 + Math.random() * 0.09;
+
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.exponentialRampToValueAtTime(peak, now + 0.006);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + length);
+
+        source.connect(filter);
+        filter.connect(gain);
+        gain.connect(graph.fire.volume);
+        source.start(now, Math.random() * 2.5, 0.2);
+        source.stop(now + 0.22);
+      }
+
+      function scheduleCrackles() {
+        window.clearTimeout(crackleTimer);
+        if (!playing || !state.fire.on) return;
+
+        crackleTimer = window.setTimeout(function () {
+          if (!playing || !state.fire.on) return;
+          playCrackle();
+          scheduleCrackles();
+        }, 120 + Math.random() * 480);
+      }
+
+      function stopCrackles() {
+        window.clearTimeout(crackleTimer);
+        crackleTimer = 0;
+      }
+
+      async function togglePlay() {
+        sleepExpired = false;
+
+        if (!audioCtx) {
+          if (!initAudio()) return;
+        }
+
+        if (playing) {
+          playing = false;
+          if (sleepEndAt) {
+            sleepRemaining = Math.max(0, sleepEndAt - Date.now());
+            sleepEndAt = 0;
+          }
+          stopCrackles();
+          try {
+            await audioCtx.suspend();
+          } catch (error) {}
+          updateUI();
+          return;
+        }
+
+        if (!hasActive()) {
+          state.rain.on = true;
+          state.rain.volume = Math.max(state.rain.volume, 35);
+          renderLayerCards();
+          applyGain("rain");
+          scheduleSave();
+        }
+
+        try {
+          await audioCtx.resume();
+        } catch (error) {
+          playerSub.textContent = "浏览器没能启动声音，再点一次试试。";
+          return;
+        }
+
+        playing = true;
+        if (sleepChoice > 0 && sleepRemaining > 0) {
+          sleepEndAt = Date.now() + sleepRemaining;
+        }
+        if (state.fire.on) scheduleCrackles();
+        updateUI();
+      }
+
+      function pauseBySleep() {
+        playing = false;
+        stopCrackles();
+        if (audioCtx) {
+          audioCtx.suspend().catch(function () {});
+        }
+        sleepExpired = true;
+        sleepChoice = 0;
+        sleepRemaining = 0;
+        sleepEndAt = 0;
+        sleepChips.forEach(function (chip) {
+          chip.setAttribute("aria-pressed", chip.dataset.min === "0" ? "true" : "false");
+        });
+        updateUI();
+      }
+
+      function setLayer(name, on) {
+        state[name].on = on;
+        applyGain(name);
+        renderLayerCards();
+        scheduleSave();
+
+        if (name === "fire") {
+          if (on && playing) scheduleCrackles();
+          if (!on) stopCrackles();
+        }
+
+        if (!hasActive() && playing) {
+          playing = false;
+          if (sleepEndAt) {
+            sleepRemaining = Math.max(0, sleepEndAt - Date.now());
+            sleepEndAt = 0;
+          }
+          stopCrackles();
+          if (audioCtx) audioCtx.suspend().catch(function () {});
+          playerSub.textContent = "所有声音都关掉了。打开一层，再按播放。";
+        }
+
+        updateGlow();
+        updateUI();
+      }
+
+      layerEls.forEach(function (card) {
+        var name = card.dataset.layer;
+        var toggle = card.querySelector(".switch");
+        var range = card.querySelector('input[type="range"]');
+        var output = card.querySelector(".vol-value");
+
+        toggle.addEventListener("click", function () {
+          setLayer(name, !state[name].on);
+        });
+
+        range.addEventListener("input", function () {
+          state[name].volume = Number(range.value);
+          range.style.setProperty("--fill", state[name].volume + "%");
+          output.textContent = String(state[name].volume);
+          applyGain(name);
+          scheduleSave();
+          updateGlow();
+        });
+      });
+
+      playBtn.addEventListener("click", function () {
+        togglePlay();
+      });
+
+      sleepChips.forEach(function (chip) {
+        chip.addEventListener("click", function () {
+          var minutes = Number(chip.dataset.min);
+          sleepExpired = false;
+          sleepChoice = minutes;
+          sleepRemaining = minutes * 60000;
+          sleepEndAt = playing && minutes > 0 ? Date.now() + sleepRemaining : 0;
+          sleepChips.forEach(function (item) {
+            item.setAttribute("aria-pressed", item === chip ? "true" : "false");
+          });
+          updateSleepLabel();
+          updateUI();
+        });
+      });
+
+      document.addEventListener("keydown", function (event) {
+        var tag = event.target && event.target.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "BUTTON" || tag === "SELECT") return;
+        if (event.code === "Space") {
+          event.preventDefault();
+          togglePlay();
+        }
+      });
+
+      window.setInterval(function () {
+        if (playing && sleepEndAt > 0 && Date.now() >= sleepEndAt) {
+          pauseBySleep();
+          return;
+        }
+        updateSleepLabel();
+      }, 1000);
+
+      // Visualizer: a soft breathing waveform. Idle motion keeps the orb alive
+      // even before audio starts; once playing it follows the analyser.
+      function resizeCanvas() {
+        var rect = canvas.getBoundingClientRect();
+        var size = Math.max(220, Math.round(rect.width || 380));
+        var dpr = Math.min(window.devicePixelRatio || 1, 2);
+        if (size === visualSize && canvas.width === Math.round(size * dpr)) return;
+        visualSize = size;
+        canvas.width = Math.round(size * dpr);
+        canvas.height = Math.round(size * dpr);
+        ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      function currentColor() {
+        var names = activeNames();
+        if (names.length === 0) return COLORS.rain;
+        if (names.indexOf("fire") >= 0) return COLORS.fire;
+        if (names.indexOf("waves") >= 0) return COLORS.waves;
+        return COLORS.rain;
+      }
+
+      function drawVisualizer(time) {
+        resizeCanvas();
+        var size = visualSize;
+        var cx = size / 2;
+        var cy = size / 2;
+        var t = time / 1000;
+        var levels = analyserData || new Uint8Array(128);
+
+        if (playing && graph.analyser) {
+          graph.analyser.getByteFrequencyData(levels);
+        }
+
+        ctx2d.clearRect(0, 0, size, size);
+        var color = currentColor();
+
+        var glow = ctx2d.createRadialGradient(cx, cy, size * 0.06, cx, cy, size * 0.5);
+        glow.addColorStop(0, color + "33");
+        glow.addColorStop(0.58, color + "10");
+        glow.addColorStop(1, color + "00");
+        ctx2d.fillStyle = glow;
+        ctx2d.fillRect(0, 0, size, size);
+
+        var points = 96;
+        for (var ring = 0; ring < 3; ring += 1) {
+          var base = size * (0.265 + ring * 0.067);
+          ctx2d.beginPath();
+
+          for (var i = 0; i <= points; i += 1) {
+            var angle = (i / points) * Math.PI * 2 - Math.PI / 2;
+            var index = Math.floor(((i % points) / points) * levels.length * 0.6);
+            var level = playing ? levels[index] / 255 : 0;
+            var breathe = Math.sin(angle * 3 + t * 0.55 + ring * 0.8) * (3 + ring * 1.4);
+            var radius = base + breathe + level * size * (0.06 + ring * 0.008);
+            var x = cx + Math.cos(angle) * radius;
+            var y = cy + Math.sin(angle) * radius;
+            if (i === 0) ctx2d.moveTo(x, y);
+            else ctx2d.lineTo(x, y);
+          }
+
+          ctx2d.closePath();
+          ctx2d.save();
+          ctx2d.shadowBlur = ring === 0 ? 16 : 8;
+          ctx2d.shadowColor = color + "55";
+          ctx2d.strokeStyle = ring === 0 ? color + "cc" : color + (ring === 1 ? "88" : "55");
+          ctx2d.lineWidth = ring === 0 ? 1.8 : ring === 1 ? 1.2 : 0.9;
+          ctx2d.stroke();
+          ctx2d.restore();
+        }
+
+        var inner = ctx2d.createRadialGradient(cx, cy, 0, cx, cy, size * 0.24);
+        inner.addColorStop(0, color + "2a");
+        inner.addColorStop(1, color + "00");
+        ctx2d.fillStyle = inner;
+        ctx2d.beginPath();
+        ctx2d.arc(cx, cy, size * 0.24, 0, Math.PI * 2);
+        ctx2d.fill();
+
+        for (var p = 0; p < 20; p += 1) {
+          var orbit = t * 0.1 + (p / 20) * Math.PI * 2;
+          var distance = size * (0.345 + (p % 3) * 0.03);
+          var px = cx + Math.cos(orbit) * distance;
+          var py = cy + Math.sin(orbit) * distance;
+          ctx2d.beginPath();
+          ctx2d.arc(px, py, p % 4 === 0 ? 1.6 : 0.9, 0, Math.PI * 2);
+          ctx2d.fillStyle = color + (p % 4 === 0 ? "99" : "55");
+          ctx2d.fill();
+        }
+
+        window.requestAnimationFrame(drawVisualizer);
+      }
+
+      renderLayerCards();
+      updateUI();
+      window.requestAnimationFrame(drawVisualizer);
+    })();
+  </script>
+</body>
+</html>

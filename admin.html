@@ -1,0 +1,751 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex,nofollow">
+  <meta name="theme-color" content="#f7f3eb">
+  <title>管理后台 · 一隅</title>
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/site.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("yiyu.theme");
+        var dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+        document.documentElement.dataset.theme = saved || (dark ? "dark" : "light");
+      } catch (e) {}
+    })();
+  </script>
+  <style>
+    .user-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 30px;
+      padding: 0 10px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      color: var(--muted);
+      font-family: var(--font-mono);
+      font-size: 9px;
+      letter-spacing: 0.06em;
+      white-space: nowrap;
+    }
+
+    .user-chip::before {
+      content: "";
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: var(--accent);
+    }
+
+    .user-chip[hidden] {
+      display: none;
+    }
+
+    .admin-main {
+      padding: clamp(42px, 6vw, 74px) 0 clamp(60px, 8vw, 100px);
+    }
+
+    .admin-hero {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 30px;
+      padding-bottom: 28px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .admin-hero h1 {
+      margin: 14px 0 0;
+      font-family: var(--font-display);
+      font-size: clamp(38px, 5.6vw, 58px);
+      font-weight: 700;
+      line-height: 1.15;
+      letter-spacing: -0.035em;
+    }
+
+    .admin-hero h1 em {
+      color: var(--accent);
+      font-style: normal;
+    }
+
+    .admin-lede {
+      max-width: 38em;
+      margin: 14px 0 0;
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.85;
+    }
+
+    .admin-identity {
+      flex: 0 0 auto;
+      color: var(--muted);
+      font-family: var(--font-mono);
+      font-size: 9px;
+      letter-spacing: 0.05em;
+      line-height: 1.8;
+      text-align: right;
+    }
+
+    .admin-identity b {
+      display: block;
+      color: var(--ink);
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+    }
+
+    .notice {
+      display: flex;
+      gap: 13px;
+      margin-top: 24px;
+      padding: 16px 18px;
+      border: 1px solid rgba(232, 91, 55, 0.2);
+      border-radius: 14px;
+      background: var(--accent-soft);
+      color: var(--ink-soft);
+      font-size: 12px;
+      line-height: 1.8;
+    }
+
+    .notice-icon {
+      flex: 0 0 auto;
+      color: var(--accent-deep);
+      font-family: var(--font-serif, serif);
+      font-size: 18px;
+      line-height: 1.3;
+    }
+
+    .notice b {
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    .admin-grid {
+      display: grid;
+      grid-template-columns: minmax(280px, 0.82fr) minmax(0, 1.18fr);
+      gap: 20px;
+      align-items: start;
+      margin-top: 24px;
+    }
+
+    .admin-card {
+      padding: clamp(20px, 3vw, 28px);
+      border: 1px solid var(--line);
+      border-radius: 20px;
+      background: var(--cream);
+      box-shadow: var(--shadow-sm);
+    }
+
+    .admin-card h2 {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 23px;
+      font-weight: 700;
+      line-height: 1.3;
+      letter-spacing: -0.02em;
+    }
+
+    .admin-card-desc {
+      margin: 7px 0 0;
+      color: var(--muted);
+      font-size: 11px;
+      line-height: 1.8;
+    }
+
+    .admin-field {
+      margin-top: 17px;
+    }
+
+    .admin-field label {
+      display: block;
+      margin-bottom: 7px;
+      color: var(--muted);
+      font-family: var(--font-mono);
+      font-size: 8px;
+      font-weight: 600;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+
+    .admin-field input {
+      width: 100%;
+      height: 45px;
+      padding: 0 12px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--paper-2);
+      color: var(--ink);
+      font-size: 13px;
+      transition: border-color 0.2s, background 0.2s, box-shadow 0.2s;
+    }
+
+    .admin-field input:focus {
+      border-color: var(--accent);
+      background: var(--cream);
+      outline: none;
+      box-shadow: 0 0 0 3px rgba(232, 91, 55, 0.1);
+    }
+
+    .admin-submit {
+      width: 100%;
+      min-height: 45px;
+      margin-top: 18px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--ink);
+      color: var(--paper);
+      font-size: 12px;
+      font-weight: 600;
+      transition: transform 0.2s, background 0.2s, color 0.2s;
+    }
+
+    .admin-submit:hover:not(:disabled) {
+      transform: translateY(-2px);
+      background: var(--accent);
+      color: #fff8ef;
+    }
+
+    .admin-submit:disabled {
+      cursor: wait;
+      opacity: 0.6;
+    }
+
+    .admin-message {
+      min-height: 18px;
+      margin: 10px 0 0;
+      color: var(--muted);
+      font-size: 10px;
+      line-height: 1.7;
+    }
+
+    .admin-message.is-error {
+      color: var(--accent-deep);
+    }
+
+    .admin-message.is-ok {
+      color: var(--green);
+    }
+
+    .list-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .refresh-btn {
+      min-height: 28px;
+      padding: 0 10px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: transparent;
+      color: var(--muted);
+      font-size: 9px;
+      transition: border-color 0.2s, color 0.2s;
+    }
+
+    .refresh-btn:hover {
+      border-color: var(--ink);
+      color: var(--ink);
+    }
+
+    .account-group {
+      margin-top: 18px;
+    }
+
+    .group-label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 8px;
+      color: var(--muted);
+      font-family: var(--font-mono);
+      font-size: 8px;
+      font-weight: 600;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+    }
+
+    .account-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 11px 0;
+      border-top: 1px solid var(--line);
+    }
+
+    .account-avatar {
+      display: grid;
+      place-items: center;
+      width: 34px;
+      height: 34px;
+      flex: 0 0 auto;
+      border-radius: 10px;
+      background: var(--paper-2);
+      color: var(--ink);
+      font-family: var(--font-display);
+      font-size: 16px;
+      font-weight: 700;
+    }
+
+    .account-main {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .account-name {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+      color: var(--ink);
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .account-name span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .tag {
+      flex: 0 0 auto;
+      padding: 2px 6px;
+      border-radius: 5px;
+      font-family: var(--font-mono);
+      font-size: 7px;
+      font-weight: 500;
+      letter-spacing: 0.04em;
+    }
+
+    .tag.root {
+      background: var(--accent-soft);
+      color: var(--accent-deep);
+    }
+
+    .tag.temp {
+      background: var(--paper-2);
+      color: var(--muted);
+    }
+
+    .account-meta {
+      margin-top: 2px;
+      color: var(--muted);
+      font-size: 9px;
+      line-height: 1.5;
+    }
+
+    .delete-btn {
+      flex: 0 0 auto;
+      min-height: 28px;
+      padding: 0 9px;
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      background: transparent;
+      color: var(--muted);
+      font-size: 9px;
+      transition: border-color 0.2s, color 0.2s, background 0.2s;
+    }
+
+    .delete-btn:hover {
+      border-color: rgba(180, 55, 32, 0.4);
+      color: var(--accent-deep);
+    }
+
+    .delete-btn.is-armed {
+      border-color: rgba(180, 55, 32, 0.45);
+      background: var(--accent-soft);
+      color: var(--accent-deep);
+    }
+
+    .empty {
+      margin-top: 10px;
+      padding: 18px 0;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 11px;
+      line-height: 1.8;
+    }
+
+    .admin-back {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      margin-top: 24px;
+      color: var(--muted);
+      font-size: 11px;
+    }
+
+    .admin-back:hover {
+      color: var(--accent);
+    }
+
+    @media (max-width: 860px) {
+      .admin-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .admin-hero {
+        align-items: flex-start;
+        flex-direction: column;
+        gap: 16px;
+      }
+
+      .admin-identity {
+        text-align: left;
+      }
+    }
+
+    @media (max-width: 560px) {
+      .admin-main {
+        padding-top: 34px;
+      }
+
+      .notice {
+        padding: 14px;
+      }
+
+      .admin-card {
+        border-radius: 16px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+
+  <header class="site-header" id="siteHeader">
+    <div class="container nav">
+      <a class="brand" href="/dashboard" aria-label="回到控制台">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 64 64" fill="none">
+            <circle cx="32" cy="26" r="12" fill="currentColor" opacity=".92"/>
+            <path d="M13 45c6-5 12-5 19 0s13 5 19 0" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>
+          </svg>
+        </span>
+        <span class="brand-text">
+          <span class="brand-name">一隅</span>
+          <span class="brand-sub">Yiyu Studio</span>
+        </span>
+      </a>
+
+      <div class="nav-right">
+        <nav class="nav-links" aria-label="主导航">
+          <a href="/dashboard">控制台</a>
+          <a href="/workshop.html">工坊</a>
+          <a href="/admin" class="is-current">后台</a>
+        </nav>
+        <span class="user-chip" data-session-user hidden></span>
+        <button class="icon-button theme-toggle" type="button" aria-label="切换深色模式" title="切换深色模式">
+          <svg class="moon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/>
+          </svg>
+          <svg class="sun" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container admin-main" id="main">
+    <div class="admin-hero">
+      <div>
+        <p class="kicker">Admin / Invite Only</p>
+        <h1>临时账号，<br><em>只给想邀请的人。</em></h1>
+        <p class="admin-lede">你可以在这里给朋友开一把临时钥匙，也可以随时收回来。没有公开注册，没有账号列表泄露。</p>
+      </div>
+      <div class="admin-identity">
+        当前登录
+        <b data-session-user>—</b>
+        仅 qi / fan 可管理
+      </div>
+    </div>
+
+    <div class="notice">
+      <span class="notice-icon" aria-hidden="true">!</span>
+      <div>
+        <b>临时账号保存在 Neon PostgreSQL 的 site_users 表里，不写本地文件。</b><br>
+        Render 休眠唤醒、重启、推送代码或重新部署后，临时账号都不会丢失。
+        密码使用 bcrypt 哈希保存，永远不存明文。<br>
+        如果 Neon 连接中断，后台会提示数据库不可用；初始账号 qi、fan 仍从环境变量读取。
+      </div>
+    </div>
+
+    <div class="admin-grid">
+      <section class="admin-card">
+        <h2>开一把临时钥匙</h2>
+        <p class="admin-card-desc">用户名 2–24 位，小写字母、数字、下划线或连字符；密码 6–72 字节（bcrypt 上限）。</p>
+
+        <form id="createForm">
+          <div class="admin-field">
+            <label for="newUsername">用户名</label>
+            <input id="newUsername" name="username" type="text" maxlength="24" autocomplete="off" spellcheck="false" placeholder="例如：xiaoyu" required>
+          </div>
+          <div class="admin-field">
+            <label for="newPassword">临时密码</label>
+            <input id="newPassword" name="password" type="password" maxlength="72" autocomplete="new-password" placeholder="6–72 字节" required>
+          </div>
+          <button class="admin-submit" id="createButton" type="submit">创建临时账号</button>
+          <p class="admin-message" id="createMessage" role="status"></p>
+        </form>
+      </section>
+
+      <section class="admin-card">
+        <div class="list-head">
+          <div>
+            <h2>账号名单</h2>
+            <p class="admin-card-desc">初始账号不可删除；临时账号可随时收回。</p>
+          </div>
+          <button class="refresh-btn" id="refreshButton" type="button">刷新</button>
+        </div>
+
+        <div id="accountList" aria-live="polite">
+          <div class="empty">正在读取账号…</div>
+        </div>
+      </section>
+    </div>
+
+    <a class="admin-back" href="/dashboard"><span aria-hidden="true">←</span> 回到控制台</a>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-grid">
+      <div class="footer-left">
+        <span class="footer-mark" aria-hidden="true">隅</span>
+        <div class="footer-meta">
+          <b>一隅 · YIYU STUDIO</b>
+          qi &amp; fan 的私人角落 · 管理后台
+        </div>
+      </div>
+      <div class="footer-right">
+        <span class="footer-clock" id="footerClock">--:--:--</span>
+        <a href="#main">回到顶部 ↑</a>
+      </div>
+    </div>
+  </footer>
+
+  <script type="module">
+    import { initAuthBadge, initClock, initHeader, initTheme } from "/assets/ui.js";
+
+    initTheme();
+    initHeader();
+    initClock(null, null, "footerClock");
+    initAuthBadge();
+
+    const state = { users: { roots: [], temporary: [] } };
+    const list = document.getElementById("accountList");
+    const form = document.getElementById("createForm");
+    const usernameInput = document.getElementById("newUsername");
+    const passwordInput = document.getElementById("newPassword");
+    const createButton = document.getElementById("createButton");
+    const createMessage = document.getElementById("createMessage");
+    const refreshButton = document.getElementById("refreshButton");
+
+    function setMessage(text, kind = "") {
+      createMessage.textContent = text;
+      createMessage.className = `admin-message${kind ? ` is-${kind}` : ""}`;
+    }
+
+    async function readResponse(response) {
+      if (response.status === 401) {
+        window.location.href = "/login";
+        throw new Error("请先登录。");
+      }
+      if (response.status === 403) {
+        throw new Error("只有 qi 和 fan 可以管理账号。");
+      }
+
+      let data = null;
+      try {
+        data = await response.json();
+      } catch (error) {}
+
+      if (!response.ok) throw new Error(data?.error || "操作失败，请稍后再试。");
+      return data;
+    }
+
+    async function loadUsers() {
+      refreshButton.disabled = true;
+      try {
+        const response = await fetch("/api/admin/users", {
+          cache: "no-store",
+          headers: { Accept: "application/json" },
+        });
+        const data = await readResponse(response);
+        state.users = data.users;
+        renderUsers();
+      } catch (error) {
+        list.innerHTML = "";
+        const empty = document.createElement("div");
+        empty.className = "empty";
+        empty.textContent = error.message;
+        list.append(empty);
+      } finally {
+        refreshButton.disabled = false;
+      }
+    }
+
+    function formatDate(value) {
+      if (!value) return "";
+      try {
+        return new Intl.DateTimeFormat("zh-CN", {
+          month: "2-digit",
+          day: "2-digit",
+          hour: "2-digit",
+          minute: "2-digit",
+        }).format(new Date(value));
+      } catch (error) {
+        return "";
+      }
+    }
+
+    function appendSection(label, accounts, isRoot) {
+      const group = document.createElement("div");
+      group.className = "account-group";
+
+      const heading = document.createElement("div");
+      heading.className = "group-label";
+      heading.textContent = label;
+      group.append(heading);
+
+      if (accounts.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "empty";
+        empty.textContent = isRoot ? "初始账号还没有配置。" : "还没有临时账号。";
+        group.append(empty);
+        list.append(group);
+        return;
+      }
+
+      accounts.forEach((account) => {
+        const row = document.createElement("div");
+        row.className = "account-row";
+
+        const avatar = document.createElement("span");
+        avatar.className = "account-avatar";
+        avatar.textContent = account.username.slice(0, 1).toUpperCase();
+
+        const main = document.createElement("div");
+        main.className = "account-main";
+
+        const nameLine = document.createElement("div");
+        nameLine.className = "account-name";
+        const name = document.createElement("span");
+        name.textContent = account.username;
+        const tag = document.createElement("span");
+        tag.className = `tag ${isRoot ? "root" : "temp"}`;
+        tag.textContent = isRoot ? "初始账号" : "临时";
+        nameLine.append(name, tag);
+
+        const meta = document.createElement("div");
+        meta.className = "account-meta";
+        if (isRoot) {
+          meta.textContent = "来自环境变量 · 不可在此删除";
+        } else {
+          meta.textContent = `保存在 Neon · ${formatDate(account.createdAt)}`;
+        }
+
+        main.append(nameLine, meta);
+        row.append(avatar, main);
+
+        if (!isRoot) {
+          const remove = document.createElement("button");
+          remove.className = "delete-btn";
+          remove.type = "button";
+          remove.textContent = "删除";
+          remove.dataset.username = account.username;
+          row.append(remove);
+        }
+
+        group.append(row);
+      });
+
+      list.append(group);
+    }
+
+    function renderUsers() {
+      list.innerHTML = "";
+      appendSection("初始账号", state.users.roots || [], true);
+      appendSection("临时账号", state.users.temporary || [], false);
+    }
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const username = usernameInput.value.trim().toLowerCase();
+      const password = passwordInput.value;
+
+      if (username.length < 2 || password.length < 6) {
+        setMessage("用户名至少 2 位，密码至少 6 字节。", "error");
+        return;
+      }
+
+      createButton.disabled = true;
+      setMessage("正在创建…");
+
+      try {
+        const response = await fetch("/api/admin/users", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({ username, password }),
+        });
+        const data = await readResponse(response);
+        state.users = data.users;
+        renderUsers();
+        form.reset();
+        usernameInput.focus();
+        setMessage(`已为「${username}」创建临时账号。`, "ok");
+      } catch (error) {
+        setMessage(error.message, "error");
+      } finally {
+        createButton.disabled = false;
+      }
+    });
+
+    list.addEventListener("click", async (event) => {
+      const button = event.target.closest(".delete-btn");
+      if (!button) return;
+
+      if (!button.classList.contains("is-armed")) {
+        button.classList.add("is-armed");
+        button.textContent = "确认删除";
+        window.setTimeout(() => {
+          if (!button.isConnected) return;
+          button.classList.remove("is-armed");
+          button.textContent = "删除";
+        }, 2600);
+        return;
+      }
+
+      const username = button.dataset.username;
+      button.disabled = true;
+      button.textContent = "删除中…";
+
+      try {
+        const response = await fetch("/api/admin/users", {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({ username }),
+        });
+        const data = await readResponse(response);
+        state.users = data.users;
+        renderUsers();
+        setMessage(`已删除临时账号「${username}」。`, "ok");
+      } catch (error) {
+        setMessage(error.message, "error");
+        button.disabled = false;
+        button.textContent = "删除";
+      }
+    });
+
+    refreshButton.addEventListener("click", loadUsers);
+    loadUsers();
+  </script>
+</body>
+</html>

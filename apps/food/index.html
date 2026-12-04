@@ -1,0 +1,1204 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>今天吃什么 · 一隅</title>
+  <meta name="description" content="选择困难症的午餐转盘。先选范围，再转一下，今天吃什么就交给它。">
+  <link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
+  <style>
+    :root {
+      --paper: #f6f0e4;
+      --card: #fffdf8;
+      --ink: #26231d;
+      --muted: #7b7264;
+      --line: rgba(38, 35, 29, 0.14);
+      --accent: #d9553b;
+      --accent-soft: #f3d7cb;
+      --green: #3f5e4a;
+      --yellow: #efd28b;
+      --serif: "Songti SC", "STSong", "Noto Serif SC", "SimSun", Georgia, serif;
+      --sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+      --mono: "SFMono-Regular", "Cascadia Code", Consolas, monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    [hidden] {
+      display: none !important;
+    }
+
+    html {
+      min-width: 320px;
+    }
+
+    body {
+      min-height: 100vh;
+      margin: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font-family: var(--sans);
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+
+    body::before {
+      content: "";
+      position: fixed;
+      top: -210px;
+      right: -120px;
+      width: 620px;
+      height: 620px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(239, 210, 139, 0.28), transparent 67%);
+      pointer-events: none;
+    }
+
+    body::after {
+      content: "";
+      position: fixed;
+      left: -180px;
+      bottom: -220px;
+      width: 480px;
+      height: 480px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(217, 85, 59, 0.08), transparent 68%);
+      pointer-events: none;
+    }
+
+    button,
+    input {
+      font: inherit;
+      color: inherit;
+    }
+
+    button {
+      cursor: pointer;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 3px;
+    }
+
+    .page {
+      position: relative;
+      z-index: 1;
+      width: min(1130px, 100%);
+      margin: 0 auto;
+      padding: clamp(24px, 4vw, 44px) clamp(16px, 3.4vw, 34px) 42px;
+    }
+
+    .page-head {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 34px;
+      margin-bottom: clamp(24px, 4vw, 38px);
+    }
+
+    .eyebrow {
+      margin: 0 0 8px;
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 9px;
+      font-weight: 600;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+    }
+
+    h1 {
+      margin: 0;
+      font-family: var(--serif);
+      font-size: clamp(42px, 6.4vw, 68px);
+      font-weight: 700;
+      line-height: 1.04;
+      letter-spacing: -0.045em;
+    }
+
+    h1 span {
+      position: relative;
+      color: var(--accent);
+    }
+
+    h1 span::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0.03em;
+      height: 0.12em;
+      border-radius: 50%;
+      background: var(--accent);
+      opacity: 0.22;
+      transform: rotate(-1deg);
+    }
+
+    .head-note {
+      max-width: 22em;
+      margin: 0 0 5px;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.85;
+      text-align: right;
+    }
+
+    .head-note b {
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    .layout {
+      display: grid;
+      grid-template-columns: minmax(300px, 0.84fr) minmax(360px, 1.16fr);
+      gap: clamp(24px, 4vw, 54px);
+      align-items: center;
+    }
+
+    .controls {
+      min-width: 0;
+    }
+
+    .control-label {
+      margin: 0 0 10px;
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 8px;
+      font-weight: 600;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+    }
+
+    .chip {
+      min-height: 35px;
+      padding: 0 12px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: transparent;
+      color: var(--muted);
+      font-size: 11px;
+      transition: background 0.2s, color 0.2s, border-color 0.2s;
+    }
+
+    .chip span {
+      margin-left: 2px;
+      font-family: var(--mono);
+      font-size: 8px;
+      opacity: 0.6;
+    }
+
+    .chip:hover {
+      border-color: rgba(38, 35, 29, 0.36);
+      color: var(--ink);
+    }
+
+    .chip[aria-pressed="true"] {
+      border-color: var(--ink);
+      background: var(--ink);
+      color: #fbf7ee;
+    }
+
+    .result {
+      position: relative;
+      margin-top: 18px;
+      padding: 20px;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: 20px;
+      background: rgba(255, 253, 248, 0.62);
+      transition: background 0.35s, border-color 0.35s;
+    }
+
+    .result.is-revealed {
+      border-color: rgba(217, 85, 59, 0.24);
+      background: var(--accent-soft);
+    }
+
+    .result-kicker {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 8px;
+      font-weight: 600;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+    }
+
+    .result.is-revealed .result-kicker {
+      color: #8e4a36;
+    }
+
+    .result-main {
+      display: flex;
+      align-items: center;
+      gap: 13px;
+      margin-top: 12px;
+      min-height: 54px;
+    }
+
+    .result-icon {
+      display: grid;
+      place-items: center;
+      width: 50px;
+      height: 50px;
+      flex: 0 0 auto;
+      border-radius: 50%;
+      background: rgba(255, 253, 248, 0.66);
+      font-size: 25px;
+      line-height: 1;
+    }
+
+    .result-name {
+      min-width: 0;
+      font-family: var(--serif);
+      font-size: clamp(25px, 3vw, 33px);
+      font-weight: 700;
+      line-height: 1.25;
+      letter-spacing: -0.025em;
+      overflow-wrap: anywhere;
+    }
+
+    .result-meta {
+      margin: 8px 0 0;
+      color: var(--muted);
+      font-size: 10px;
+      line-height: 1.7;
+    }
+
+    .result.is-revealed .result-meta {
+      color: #8e4a36;
+    }
+
+    .spark {
+      position: absolute;
+      width: 5px;
+      height: 5px;
+      border-radius: 1px;
+      background: var(--accent);
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .result.is-revealed .spark {
+      animation: spark 0.85s ease-out forwards;
+    }
+
+    .spark:nth-child(2) {
+      top: 15%;
+      right: 14%;
+      background: var(--green);
+      animation-delay: 0.03s;
+    }
+
+    .spark:nth-child(3) {
+      top: 24%;
+      right: 27%;
+      width: 4px;
+      height: 4px;
+      background: #c79a37;
+      animation-delay: 0.1s;
+    }
+
+    .spark:nth-child(4) {
+      bottom: 18%;
+      right: 9%;
+      width: 4px;
+      height: 4px;
+      background: #c79a37;
+      animation-delay: 0.16s;
+    }
+
+    @keyframes spark {
+      0% {
+        opacity: 0;
+        transform: translateY(8px) rotate(0);
+      }
+      30% {
+        opacity: 1;
+      }
+      100% {
+        opacity: 0;
+        transform: translateY(-22px) rotate(90deg);
+      }
+    }
+
+    .actions {
+      display: flex;
+      align-items: center;
+      gap: 13px;
+      margin-top: 18px;
+    }
+
+    .spin-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      min-width: 156px;
+      min-height: 50px;
+      padding: 0 22px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--ink);
+      color: #fbf7ee;
+      font-size: 14px;
+      font-weight: 600;
+      box-shadow: 0 12px 24px -16px rgba(38, 35, 29, 0.7);
+      transition: transform 0.22s, background 0.22s;
+    }
+
+    .spin-btn:hover:not(:disabled) {
+      transform: translateY(-2px);
+      background: var(--accent);
+    }
+
+    .spin-btn:disabled {
+      cursor: not-allowed;
+      opacity: 0.52;
+    }
+
+    .spin-btn .spin-glyph {
+      display: inline-block;
+      font-size: 16px;
+      transition: transform 0.4s;
+    }
+
+    .spin-btn:hover:not(:disabled) .spin-glyph {
+      transform: rotate(50deg);
+    }
+
+    .spin-note {
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 8px;
+      letter-spacing: 0.06em;
+      line-height: 1.8;
+    }
+
+    .custom-box {
+      margin-top: 24px;
+      padding-top: 18px;
+      border-top: 1px solid var(--line);
+    }
+
+    .custom-add {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .custom-add input {
+      width: 100%;
+      min-width: 0;
+      height: 40px;
+      padding: 0 12px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: rgba(255, 253, 248, 0.55);
+      font-size: 12px;
+      transition: border-color 0.2s, background 0.2s;
+    }
+
+    .custom-add input::placeholder {
+      color: #9e9484;
+    }
+
+    .custom-add input:focus {
+      border-color: rgba(38, 35, 29, 0.4);
+      background: var(--card);
+      outline: none;
+    }
+
+    .custom-add button {
+      flex: 0 0 auto;
+      min-width: 58px;
+      height: 40px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: transparent;
+      color: var(--ink);
+      font-size: 11px;
+      font-weight: 600;
+      transition: background 0.2s, border-color 0.2s;
+    }
+
+    .custom-add button:hover {
+      border-color: var(--ink);
+      background: var(--card);
+    }
+
+    .custom-message {
+      min-height: 16px;
+      margin: 7px 0 0;
+      color: var(--accent);
+      font-size: 10px;
+      line-height: 1.6;
+    }
+
+    .custom-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 4px;
+    }
+
+    .custom-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      max-width: 100%;
+      padding: 4px 7px 4px 9px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: rgba(255, 253, 248, 0.5);
+      color: var(--muted);
+      font-size: 10px;
+    }
+
+    .custom-tag span {
+      overflow: hidden;
+      max-width: 9em;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .custom-tag button {
+      display: grid;
+      place-items: center;
+      width: 17px;
+      height: 17px;
+      padding: 0;
+      border: 0;
+      border-radius: 50%;
+      background: transparent;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1;
+    }
+
+    .custom-tag button:hover {
+      background: rgba(38, 35, 29, 0.08);
+      color: var(--ink);
+    }
+
+    .wheel-side {
+      min-width: 0;
+    }
+
+    .wheel-stage {
+      position: relative;
+      width: min(470px, 100%);
+      margin: 0 auto;
+      padding: clamp(14px, 2.5vw, 22px);
+      border: 1px solid var(--line);
+      border-radius: 34px;
+      background: var(--card);
+      box-shadow: 0 2px 4px rgba(50, 38, 24, 0.04), 0 32px 60px -40px rgba(50, 38, 24, 0.42);
+    }
+
+    .wheel-box {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 1;
+      display: grid;
+      place-items: center;
+    }
+
+    .wheel-canvas {
+      width: 100%;
+      height: 100%;
+      border-radius: 50%;
+      filter: drop-shadow(0 10px 16px rgba(50, 38, 24, 0.12));
+      will-change: transform;
+    }
+
+    .pointer {
+      position: absolute;
+      top: -3px;
+      left: 50%;
+      z-index: 3;
+      width: 0;
+      height: 0;
+      border-left: 10px solid transparent;
+      border-right: 10px solid transparent;
+      border-top: 20px solid var(--ink);
+      transform: translateX(-50%);
+      filter: drop-shadow(0 2px 2px rgba(50, 38, 24, 0.18));
+    }
+
+    .pointer::after {
+      content: "";
+      position: absolute;
+      top: -26px;
+      left: -6px;
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: var(--ink);
+    }
+
+    .hub {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      z-index: 2;
+      display: grid;
+      place-items: center;
+      width: 23%;
+      max-width: 86px;
+      aspect-ratio: 1;
+      padding: 0;
+      border: 6px solid var(--card);
+      border-radius: 50%;
+      background: var(--ink);
+      color: #fbf7ee;
+      font-family: var(--serif);
+      font-size: clamp(17px, 2.2vw, 22px);
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      box-shadow: 0 9px 18px -8px rgba(38, 35, 29, 0.45);
+      transform: translate(-50%, -50%);
+      transition: background 0.2s, transform 0.2s;
+    }
+
+    .hub:hover:not(:disabled) {
+      background: var(--accent);
+      transform: translate(-50%, -50%) scale(1.04);
+    }
+
+    .hub:active:not(:disabled) {
+      transform: translate(-50%, -50%) scale(0.98);
+    }
+
+    .hub:disabled {
+      cursor: not-allowed;
+      opacity: 0.6;
+    }
+
+    .wheel-meta {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      margin: 14px 0 0;
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 8px;
+      letter-spacing: 0.06em;
+      text-align: center;
+    }
+
+    .shuffle-btn {
+      min-height: 24px;
+      padding: 0 9px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: transparent;
+      color: var(--muted);
+      font-family: var(--sans);
+      font-size: 9px;
+      transition: border-color 0.2s, color 0.2s, background 0.2s;
+    }
+
+    .shuffle-btn:hover {
+      border-color: var(--ink);
+      color: var(--ink);
+      background: var(--card);
+    }
+
+    @media (max-width: 900px) {
+      .layout {
+        grid-template-columns: 1fr;
+      }
+
+      .wheel-side {
+        order: -1;
+      }
+
+      .wheel-stage {
+        width: min(430px, 100%);
+      }
+
+      .page-head {
+        margin-bottom: 22px;
+      }
+
+      .head-note {
+        display: none;
+      }
+
+      .controls {
+        max-width: 620px;
+        width: 100%;
+        margin: 0 auto;
+      }
+    }
+
+    @media (max-width: 560px) {
+      .page {
+        padding: 22px 14px 30px;
+      }
+
+      h1 {
+        font-size: clamp(40px, 13vw, 54px);
+      }
+
+      .wheel-stage {
+        padding: 12px;
+        border-radius: 26px;
+      }
+
+      .pointer {
+        border-left-width: 9px;
+        border-right-width: 9px;
+        border-top-width: 18px;
+      }
+
+      .result {
+        padding: 16px;
+        border-radius: 16px;
+      }
+
+      .result-icon {
+        width: 44px;
+        height: 44px;
+        font-size: 22px;
+      }
+
+      .spin-btn {
+        min-width: 145px;
+      }
+
+      .custom-box {
+        margin-top: 18px;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *,
+      *::before,
+      *::after {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <header class="page-head">
+      <div>
+        <p class="eyebrow">Lunch Decider / 一隅</p>
+        <h1>今天<span>吃什么</span>？</h1>
+      </div>
+      <p class="head-note">
+        选择困难不是问题，<b>把问题交给转盘</b>就好。<br>
+        先选一个范围，再轻轻转一下。
+      </p>
+    </header>
+
+    <div class="layout">
+      <section class="controls" aria-label="转盘设置">
+        <p class="control-label">01 / 先选个范围</p>
+        <div class="chips" id="categoryChips" role="group" aria-label="食物分类"></div>
+
+        <div class="result" id="result" aria-live="polite">
+          <div class="result-kicker"><span>Your pick</span><span id="resultRound">ROUND 01</span></div>
+          <div class="result-main">
+            <span class="result-icon" id="resultIcon" aria-hidden="true">🤔</span>
+            <strong class="result-name" id="resultName">交给转盘吧</strong>
+          </div>
+          <p class="result-meta" id="resultMeta">转一下，或者先加几个自己真正想吃的。</p>
+          <span class="spark" aria-hidden="true"></span>
+          <span class="spark" aria-hidden="true"></span>
+          <span class="spark" aria-hidden="true"></span>
+        </div>
+
+        <div class="actions">
+          <button class="spin-btn" id="spinBtn" type="button"><span class="spin-glyph" aria-hidden="true">↻</span><span id="spinLabel">转一下</span></button>
+          <span class="spin-note">按空格也能转<br>转完不喜欢，就再转一次</span>
+        </div>
+
+        <div class="custom-box">
+          <p class="control-label">02 / 没有想吃的？自己加</p>
+          <div class="custom-add">
+            <input id="customInput" type="text" maxlength="12" placeholder="比如：楼下那家牛肉粉" aria-label="添加自定义食物" autocomplete="off">
+            <button id="addCustom" type="button">加入</button>
+          </div>
+          <p class="custom-message" id="customMessage" role="status"></p>
+          <div class="custom-list" id="customList"></div>
+        </div>
+      </section>
+
+      <section class="wheel-side" aria-label="食物转盘">
+        <div class="wheel-stage">
+          <div class="wheel-box">
+            <canvas class="wheel-canvas" id="wheel" width="900" height="900" aria-label="食物转盘"></canvas>
+            <span class="pointer" aria-hidden="true"></span>
+            <button class="hub" id="hub" type="button" aria-label="转动转盘">转</button>
+          </div>
+          <p class="wheel-meta">
+            <span id="wheelMeta">本轮 8 个选项</span>
+            <button class="shuffle-btn" id="shuffleBtn" type="button">换一批</button>
+          </p>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    (function () {
+      "use strict";
+
+      var KEY = "yiyu.food.v1";
+      var MAX_SEGMENTS = 8;
+
+      var BASE_FOODS = [
+        { name: "番茄炒蛋", cat: "家常" },
+        { name: "青椒肉丝", cat: "家常" },
+        { name: "麻婆豆腐", cat: "家常" },
+        { name: "可乐鸡翅", cat: "家常" },
+        { name: "蒜蓉西兰花", cat: "家常" },
+        { name: "红烧排骨", cat: "家常" },
+        { name: "兰州拉面", cat: "面饭" },
+        { name: "扬州炒饭", cat: "面饭" },
+        { name: "咖喱饭", cat: "面饭" },
+        { name: "牛肉粉", cat: "面饭" },
+        { name: "韭菜猪肉饺子", cat: "面饭" },
+        { name: "卤肉饭", cat: "面饭" },
+        { name: "牛油果沙拉", cat: "轻食" },
+        { name: "鸡蛋三明治", cat: "轻食" },
+        { name: "鸡肉卷", cat: "轻食" },
+        { name: "酸奶水果碗", cat: "轻食" },
+        { name: "荞麦冷面", cat: "轻食" },
+        { name: "关东煮", cat: "轻食" }
+      ];
+
+      var CAT_ORDER = ["全部", "家常", "面饭", "轻食", "自定义"];
+      var CAT_ICONS = { 家常: "🍳", 面饭: "🍜", 轻食: "🥗", 自定义: "✨" };
+      var SEGMENT_COLORS = ["#f2cabc", "#dce6d4", "#f2e2ba", "#d7e4e9", "#ecd6d8", "#e6dfc9", "#cfe1d8", "#f0dcc4"];
+      var SEGMENT_INKS = ["#4a2b22", "#29382b", "#3f331a", "#1f333c", "#43272a", "#3e392c", "#22362d", "#463222"];
+
+      var canvas = document.getElementById("wheel");
+      var ctx = canvas.getContext("2d");
+      var chips = document.getElementById("categoryChips");
+      var result = document.getElementById("result");
+      var resultIcon = document.getElementById("resultIcon");
+      var resultName = document.getElementById("resultName");
+      var resultMeta = document.getElementById("resultMeta");
+      var resultRound = document.getElementById("resultRound");
+      var spinBtn = document.getElementById("spinBtn");
+      var spinLabel = document.getElementById("spinLabel");
+      var hub = document.getElementById("hub");
+      var wheelMeta = document.getElementById("wheelMeta");
+      var shuffleBtn = document.getElementById("shuffleBtn");
+      var customInput = document.getElementById("customInput");
+      var addCustom = document.getElementById("addCustom");
+      var customMessage = document.getElementById("customMessage");
+      var customList = document.getElementById("customList");
+
+      var saved = loadSaved();
+      var state = {
+        category: CAT_ORDER.indexOf(saved.category) >= 0 ? saved.category : "全部",
+        custom: Array.isArray(saved.custom) ? saved.custom.slice(0, 30) : []
+      };
+      var pool = [];
+      var rotation = 0;
+      var spinning = false;
+      var round = 1;
+      var spinTimer = 0;
+      var resizeTimer = 0;
+      var reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+      function loadSaved() {
+        try {
+          var parsed = JSON.parse(localStorage.getItem(KEY) || "null");
+          if (!parsed || typeof parsed !== "object") return {};
+          return parsed;
+        } catch (error) {
+          return {};
+        }
+      }
+
+      function persist() {
+        try {
+          localStorage.setItem(KEY, JSON.stringify({ category: state.category, custom: state.custom }));
+        } catch (error) {}
+      }
+
+      function escapeHtml(value) {
+        return String(value).replace(/[&<>"']/g, function (character) {
+          var entities = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+          return entities[character];
+        });
+      }
+
+      function shuffled(items) {
+        var copy = items.slice();
+        for (var i = copy.length - 1; i > 0; i -= 1) {
+          var j = Math.floor(Math.random() * (i + 1));
+          var temp = copy[i];
+          copy[i] = copy[j];
+          copy[j] = temp;
+        }
+        return copy;
+      }
+
+      function customFoods() {
+        return state.custom.map(function (name) {
+          return { name: name, cat: "自定义", icon: "✨" };
+        });
+      }
+
+      function countFor(category) {
+        if (category === "全部") return BASE_FOODS.length + state.custom.length;
+        if (category === "自定义") return state.custom.length;
+        return BASE_FOODS.filter(function (food) {
+          return food.cat === category;
+        }).length;
+      }
+
+      function renderChips() {
+        chips.innerHTML = CAT_ORDER.map(function (category) {
+          if (category === "自定义" && state.custom.length === 0) return "";
+          return (
+            '<button class="chip" type="button" data-cat="' + category + '" aria-pressed="' +
+            (state.category === category ? "true" : "false") + '">' +
+            category + '<span>' + countFor(category) + "</span></button>"
+          );
+        }).join("");
+      }
+
+      function renderCustomList() {
+        customList.innerHTML = state.custom
+          .map(function (name, index) {
+            return (
+              '<span class="custom-tag"><span>' + escapeHtml(name) + "</span>" +
+              '<button type="button" data-remove="' + index + '" aria-label="移除 ' + escapeHtml(name) + '">×</button></span>'
+            );
+          })
+          .join("");
+      }
+
+      function buildPool(shuffle) {
+        var source;
+        if (state.category === "全部") {
+          source = customFoods().concat(shuffle ? shuffled(BASE_FOODS) : BASE_FOODS);
+        } else if (state.category === "自定义") {
+          source = customFoods();
+        } else {
+          source = (shuffle ? shuffled(BASE_FOODS) : BASE_FOODS).filter(function (food) {
+            return food.cat === state.category;
+          });
+        }
+
+        if (source.length > MAX_SEGMENTS) source = source.slice(0, MAX_SEGMENTS);
+        pool = source;
+      }
+
+      function wrapText(text, maxWidth) {
+        if (ctx.measureText(text).width <= maxWidth) return text;
+        var trimmed = text;
+        while (trimmed.length > 1 && ctx.measureText(trimmed + "…").width > maxWidth) {
+          trimmed = trimmed.slice(0, -1);
+        }
+        return trimmed + "…";
+      }
+
+      function drawWheel() {
+        var size = Math.max(200, canvas.getBoundingClientRect().width || 420);
+        var dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.round(size * dpr);
+        canvas.height = Math.round(size * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        var cx = size / 2;
+        var cy = size / 2;
+        var radius = size / 2 - 7;
+
+        ctx.clearRect(0, 0, size, size);
+
+        if (pool.length === 0) {
+          ctx.beginPath();
+          ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+          ctx.fillStyle = "#f1eadc";
+          ctx.fill();
+          ctx.fillStyle = "#8a8172";
+          ctx.font = '500 13px "PingFang SC", "Microsoft YaHei", sans-serif';
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("这里还没有选项", cx, cy + 48);
+        } else {
+          var arc = (Math.PI * 2) / pool.length;
+          var fontSize = pool.length >= 8 ? 14 : pool.length >= 6 ? 16 : 19;
+
+          pool.forEach(function (food, index) {
+            var start = index * arc - Math.PI / 2;
+            var end = start + arc;
+
+            ctx.beginPath();
+            ctx.moveTo(cx, cy);
+            ctx.arc(cx, cy, radius, start, end);
+            ctx.closePath();
+            ctx.fillStyle = SEGMENT_COLORS[index % SEGMENT_COLORS.length];
+            ctx.fill();
+            ctx.strokeStyle = "rgba(255, 253, 248, 0.7)";
+            ctx.lineWidth = 1.4;
+            ctx.stroke();
+
+            var mid = start + arc / 2;
+            ctx.save();
+            ctx.translate(cx, cy);
+            ctx.rotate(mid);
+            ctx.font = '600 ' + fontSize + 'px "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
+            ctx.fillStyle = SEGMENT_INKS[index % SEGMENT_INKS.length];
+            ctx.textBaseline = "middle";
+
+            var flip = Math.cos(mid) < 0;
+            var label = wrapText(food.name, radius - 76);
+            if (flip) {
+              ctx.rotate(Math.PI);
+              ctx.textAlign = "left";
+              ctx.fillText(label, -(radius - 22), 0);
+            } else {
+              ctx.textAlign = "right";
+              ctx.fillText(label, radius - 22, 0);
+            }
+            ctx.restore();
+          });
+
+          ctx.beginPath();
+          ctx.arc(cx, cy, radius - 2, 0, Math.PI * 2);
+          ctx.strokeStyle = "rgba(255, 253, 248, 0.88)";
+          ctx.lineWidth = 4;
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.arc(cx, cy, radius - 5, 0, Math.PI * 2);
+          ctx.strokeStyle = "rgba(38, 35, 29, 0.1)";
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+
+        canvas.style.transform = "rotate(" + rotation + "deg)";
+      }
+
+      function updateWheelMeta() {
+        var count = pool.length;
+        if (count === 0) {
+          wheelMeta.textContent = "这里还空着，先加一个选项";
+        } else if (count === 1) {
+          wheelMeta.textContent = "只有 1 个选项，再添一个才能转";
+        } else {
+          wheelMeta.textContent = "本轮 " + count + " 个选项";
+        }
+        var disabled = count < 2 || spinning;
+        spinBtn.disabled = disabled;
+        hub.disabled = disabled;
+        shuffleBtn.disabled = spinning;
+      }
+
+      function resetResult() {
+        result.classList.remove("is-revealed");
+        resultIcon.textContent = "🤔";
+        resultName.textContent = pool.length < 2 ? "还差一个选项" : "交给转盘吧";
+        resultMeta.textContent =
+          pool.length < 2
+            ? "至少要有两个选项，转盘才转得起来。"
+            : "转一下，或者先加几个自己真正想吃的。";
+        resultRound.textContent = "ROUND " + String(round).padStart(2, "0");
+        spinLabel.textContent = "转一下";
+      }
+
+      function resetWheel() {
+        window.clearTimeout(spinTimer);
+        spinning = false;
+        rotation = 0;
+        canvas.style.transition = "none";
+        canvas.style.transform = "rotate(0deg)";
+        drawWheel();
+      }
+
+      function refreshWheel(options) {
+        var opts = options || {};
+        if (!opts.keepResult) resetResult();
+        buildPool(true);
+        renderChips();
+        renderCustomList();
+        resetWheel();
+        updateWheelMeta();
+        if (opts.keepMessage !== true) customMessage.textContent = "";
+      }
+
+      function setCategory(category) {
+        if (spinning) {
+          customMessage.textContent = "等这轮转完，再换范围。";
+          return;
+        }
+        if (state.category === category) return;
+        state.category = category;
+        round = 1;
+        persist();
+        refreshWheel();
+      }
+
+      function pickResult(food, roundNumber) {
+        spinning = false;
+        result.classList.add("is-revealed");
+        resultIcon.textContent = food.icon || CAT_ICONS[food.cat] || "🍽️";
+        resultName.textContent = food.name;
+        resultMeta.textContent = "来自「" + food.cat + "」· 不喜欢的话，再转一次就好。";
+        resultRound.textContent = "ROUND " + String(roundNumber).padStart(2, "0");
+        spinLabel.textContent = "再转一次";
+        updateWheelMeta();
+      }
+
+      function spin() {
+        if (spinning || pool.length < 2) return;
+
+        spinning = true;
+        result.classList.remove("is-revealed");
+        resultIcon.textContent = "🌀";
+        resultName.textContent = "正在转…";
+        resultMeta.textContent = "把选择权交给一点随机。";
+        spinLabel.textContent = "转动中";
+        updateWheelMeta();
+
+        var index = Math.floor(Math.random() * pool.length);
+        var thisRound = round;
+        var segAngle = 360 / pool.length;
+        var current = ((rotation % 360) + 360) % 360;
+        var target = (360 - (index + 0.5) * segAngle) % 360;
+        var delta = (target - current + 360) % 360;
+        var duration = reducedMotion ? 180 : 4600;
+        var turns = reducedMotion ? 0 : 5;
+
+        rotation += 360 * turns + delta;
+
+        if (reducedMotion) {
+          canvas.style.transition = "none";
+          canvas.style.transform = "rotate(" + rotation + "deg)";
+        } else {
+          canvas.style.transition = "transform " + duration + "ms cubic-bezier(0.12, 0.72, 0.08, 1)";
+          canvas.style.transform = "rotate(" + rotation + "deg)";
+        }
+
+        window.clearTimeout(spinTimer);
+        spinTimer = window.setTimeout(function () {
+          round += 1;
+          pickResult(pool[index], thisRound);
+        }, duration + 80);
+      }
+
+      chips.addEventListener("click", function (event) {
+        var chip = event.target.closest(".chip");
+        if (chip) setCategory(chip.dataset.cat);
+      });
+
+      spinBtn.addEventListener("click", spin);
+      hub.addEventListener("click", spin);
+
+      shuffleBtn.addEventListener("click", function () {
+        if (spinning) return;
+        refreshWheel();
+        customMessage.textContent = "换了一批，看看有没有新灵感。";
+      });
+
+      function addNewCustom() {
+        var value = customInput.value.trim().replace(/\s+/g, " ");
+        if (!value) {
+          customMessage.textContent = "先写一个想吃的名字。";
+          customInput.focus();
+          return;
+        }
+        if (state.custom.some(function (name) { return name === value; })) {
+          customMessage.textContent = "这个已经在转盘里了。";
+          customInput.select();
+          return;
+        }
+        if (state.custom.length >= 30) {
+          customMessage.textContent = "最多放 30 个自定义选项。";
+          return;
+        }
+
+        state.custom.push(value);
+        customInput.value = "";
+        customMessage.textContent = "已加入，下次转的时候它会出现在转盘上。";
+        persist();
+        refreshWheel({ keepMessage: true });
+
+        if (state.category !== "全部" && state.category !== "自定义") {
+          state.category = "全部";
+          persist();
+          refreshWheel({ keepMessage: true });
+        }
+        customInput.focus();
+      }
+
+      addCustom.addEventListener("click", addNewCustom);
+      customInput.addEventListener("keydown", function (event) {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          addNewCustom();
+        }
+      });
+
+      customList.addEventListener("click", function (event) {
+        var remove = event.target.closest("[data-remove]");
+        if (!remove) return;
+        if (spinning) {
+          customMessage.textContent = "等这轮转完再删。";
+          return;
+        }
+        var index = Number(remove.dataset.remove);
+        if (!Number.isInteger(index) || !state.custom[index]) return;
+        var removed = state.custom[index];
+        state.custom.splice(index, 1);
+        if (state.category === "自定义" && state.custom.length === 0) state.category = "全部";
+        persist();
+        refreshWheel();
+        customMessage.textContent = "已移除「" + removed + "」。";
+      });
+
+      document.addEventListener("keydown", function (event) {
+        var tag = event.target && event.target.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "BUTTON" || tag === "SELECT") return;
+        if (event.code === "Space") {
+          event.preventDefault();
+          spin();
+        }
+      });
+
+      window.addEventListener("resize", function () {
+        window.clearTimeout(resizeTimer);
+        resizeTimer = window.setTimeout(drawWheel, 150);
+      });
+
+      if (typeof ResizeObserver === "function") {
+        new ResizeObserver(function () {
+          window.clearTimeout(resizeTimer);
+          resizeTimer = window.setTimeout(drawWheel, 80);
+        }).observe(canvas);
+      }
+
+      buildPool(true);
+      renderChips();
+      renderCustomList();
+      resetResult();
+      drawWheel();
+      updateWheelMeta();
+    })();
+  </script>
+</body>
+</html>

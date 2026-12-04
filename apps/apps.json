@@ -1,0 +1,58 @@
+[
+  {
+    "id": "pomodoro",
+    "name": "番茄钟",
+    "description": "25 分钟专注，5 分钟休息。让一段时间只属于一件事。",
+    "icon": "🍅",
+    "tone": "clay",
+    "category": "专注",
+    "tags": [
+      "专注",
+      "工具"
+    ],
+    "order": 1,
+    "added": null
+  },
+  {
+    "id": "notes",
+    "name": "灵感便签",
+    "description": "把一闪而过的念头钉在墙上。自动保存，颜色随心，不丢东西。",
+    "icon": "📝",
+    "tone": "butter",
+    "category": "记录",
+    "tags": [
+      "记录",
+      "工具"
+    ],
+    "order": 2,
+    "added": null
+  },
+  {
+    "id": "food",
+    "name": "今天吃什么",
+    "description": "选择困难症的午餐转盘。选个范围，转一下，把决定交给随机。",
+    "icon": "🍜",
+    "tone": "sage",
+    "category": "随机",
+    "tags": [
+      "随机",
+      "生活"
+    ],
+    "order": 3,
+    "added": null
+  },
+  {
+    "id": "ambience",
+    "name": "声音避难所",
+    "description": "雨、海浪和炉火，由浏览器实时合成。戴上耳机，给自己一小段安静。",
+    "icon": "🌧",
+    "tone": "sky",
+    "category": "声音",
+    "tags": [
+      "声音",
+      "专注"
+    ],
+    "order": 4,
+    "added": null
+  }
+]

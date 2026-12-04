@@ -1,0 +1,15 @@
+# Local secrets and generated files
+.env
+.env.*
+!.env.example
+
+# Dependencies (this project has none, but keep the repo clean)
+node_modules/
+
+# Logs and OS noise
+*.log
+.DS_Store
+Thumbs.db
+
+# Local preview screenshots
+preview/

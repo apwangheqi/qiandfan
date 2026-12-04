@@ -1,0 +1,1055 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>番茄钟 · 一隅</title>
+  <meta name="description" content="一个安静、好看的番茄钟。25 分钟专注，5 分钟休息，数据只留在这台设备上。">
+  <link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
+  <style>
+    :root {
+      --bg: #f3ecdf;
+      --card: #fffdf8;
+      --ink: #26231d;
+      --muted: #7a7164;
+      --line: rgba(38, 35, 29, 0.14);
+      --track: #ece2d3;
+      --accent: #d9553b;
+      --accent-soft: #f5d6cc;
+      --accent-ink: #8f2f1d;
+      --shadow: 0 2px 4px rgba(50, 38, 24, 0.04), 0 30px 60px -38px rgba(50, 38, 24, 0.4);
+      --serif: "Songti SC", "STSong", "Noto Serif SC", "SimSun", Georgia, serif;
+      --sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+      --mono: "SFMono-Regular", "Cascadia Code", Consolas, monospace;
+    }
+
+    body[data-mode="short"] {
+      --accent: #52775f;
+      --accent-soft: #dde8dc;
+      --accent-ink: #2e4a37;
+    }
+
+    body[data-mode="long"] {
+      --accent: #416f88;
+      --accent-soft: #d9e5eb;
+      --accent-ink: #24495d;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html {
+      min-width: 320px;
+    }
+
+    body {
+      min-height: 100vh;
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--sans);
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+      transition: background 0.4s ease;
+    }
+
+    body::before {
+      content: "";
+      position: fixed;
+      top: -180px;
+      right: -100px;
+      width: 520px;
+      height: 520px;
+      border-radius: 50%;
+      background: radial-gradient(circle, var(--accent-soft), transparent 68%);
+      opacity: 0.8;
+      pointer-events: none;
+      transition: background 0.5s ease;
+    }
+
+    button {
+      font: inherit;
+      color: inherit;
+      cursor: pointer;
+    }
+
+    button:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 4px;
+    }
+
+    .app {
+      position: relative;
+      z-index: 1;
+      width: min(1060px, 100%);
+      margin: 0 auto;
+      padding: clamp(24px, 4vw, 42px) clamp(18px, 4vw, 34px) 42px;
+    }
+
+    .top {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 22px;
+      margin-bottom: clamp(24px, 4vw, 34px);
+    }
+
+    .eyebrow {
+      margin: 0 0 6px;
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 9px;
+      font-weight: 600;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+    }
+
+    h1 {
+      margin: 0;
+      font-family: var(--serif);
+      font-size: clamp(27px, 3.6vw, 36px);
+      font-weight: 700;
+      line-height: 1.2;
+      letter-spacing: -0.02em;
+    }
+
+    .top-date {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 7px 12px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      color: var(--muted);
+      font-size: 11px;
+      white-space: nowrap;
+    }
+
+    .top-date .sun {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-soft);
+    }
+
+    .layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 280px;
+      gap: 20px;
+      align-items: stretch;
+    }
+
+    .timer-card {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: clamp(22px, 3.4vw, 36px);
+      border: 1px solid var(--line);
+      border-radius: 30px;
+      background: var(--card);
+      box-shadow: var(--shadow);
+    }
+
+    .mode-tabs {
+      display: flex;
+      gap: 4px;
+      width: 100%;
+      max-width: 380px;
+      padding: 4px;
+      border-radius: 999px;
+      background: #f2ecdf;
+    }
+
+    .mode-tab {
+      flex: 1;
+      min-height: 36px;
+      padding: 0 10px;
+      border: 0;
+      border-radius: 999px;
+      background: transparent;
+      color: var(--muted);
+      font-size: 12px;
+      transition: background 0.25s, color 0.25s, box-shadow 0.25s;
+      white-space: nowrap;
+    }
+
+    .mode-tab span {
+      margin-left: 3px;
+      font-family: var(--mono);
+      font-size: 9px;
+      opacity: 0.62;
+    }
+
+    .mode-tab:hover {
+      color: var(--ink);
+    }
+
+    .mode-tab[aria-pressed="true"] {
+      background: var(--card);
+      color: var(--ink);
+      font-weight: 600;
+      box-shadow: 0 2px 6px rgba(50, 38, 24, 0.09);
+    }
+
+    .dial-wrap {
+      position: relative;
+      width: min(338px, 78vw);
+      aspect-ratio: 1;
+      margin: clamp(16px, 3vw, 26px) auto clamp(14px, 2.6vw, 22px);
+    }
+
+    .dial {
+      width: 100%;
+      height: 100%;
+      overflow: visible;
+    }
+
+    .dial .outer-dots {
+      fill: none;
+      stroke: var(--line);
+      stroke-width: 1;
+      stroke-dasharray: 1 10;
+      opacity: 0.8;
+    }
+
+    .dial .track {
+      fill: none;
+      stroke: var(--track);
+      stroke-width: 7;
+    }
+
+    .dial .progress {
+      fill: none;
+      stroke: var(--accent);
+      stroke-width: 7;
+      stroke-linecap: round;
+      transition: stroke-dashoffset 0.35s linear, stroke 0.4s ease;
+    }
+
+    .dial .pin {
+      fill: var(--card);
+      stroke: var(--accent);
+      stroke-width: 2;
+      transition: stroke 0.4s ease;
+    }
+
+    .dial-inner {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+    }
+
+    .status-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      margin-bottom: 4px;
+      color: var(--accent-ink);
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.16em;
+    }
+
+    .status-label::before {
+      content: "";
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: var(--accent);
+    }
+
+    .time-display {
+      font-family: var(--serif);
+      font-size: clamp(58px, 10vw, 78px);
+      font-weight: 400;
+      line-height: 1;
+      letter-spacing: -0.045em;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .round-label {
+      margin-top: 7px;
+      color: var(--muted);
+      font-size: 11px;
+      letter-spacing: 0.02em;
+    }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      width: 100%;
+    }
+
+    .start-btn {
+      min-width: 164px;
+      min-height: 50px;
+      padding: 0 26px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--ink);
+      color: #fbf7ee;
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      box-shadow: 0 12px 24px -16px rgba(38, 35, 29, 0.7);
+      transition: transform 0.25s ease, background 0.25s, color 0.25s;
+    }
+
+    .start-btn:hover {
+      transform: translateY(-2px);
+      background: var(--accent);
+      color: #fffaf4;
+    }
+
+    .start-btn:active {
+      transform: translateY(0);
+    }
+
+    .reset-btn {
+      display: grid;
+      place-items: center;
+      width: 50px;
+      height: 50px;
+      padding: 0;
+      border: 1px solid var(--line);
+      border-radius: 50%;
+      background: transparent;
+      color: var(--muted);
+      transition: border-color 0.2s, color 0.2s, transform 0.3s, background 0.2s;
+    }
+
+    .reset-btn:hover {
+      border-color: var(--ink);
+      color: var(--ink);
+      background: #f7f1e5;
+      transform: rotate(-35deg);
+    }
+
+    .reset-btn svg {
+      width: 17px;
+      height: 17px;
+    }
+
+    .hint {
+      min-height: 20px;
+      margin: 16px 0 0;
+      color: var(--muted);
+      font-size: 11px;
+      line-height: 1.7;
+      text-align: center;
+    }
+
+    .side {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .side-card {
+      padding: 20px;
+      border: 1px solid var(--line);
+      border-radius: 22px;
+      background: rgba(255, 253, 248, 0.62);
+    }
+
+    .side-card .eyebrow {
+      margin-bottom: 12px;
+    }
+
+    .today-number {
+      display: flex;
+      align-items: baseline;
+      gap: 7px;
+      font-family: var(--serif);
+    }
+
+    .today-number b {
+      font-size: 52px;
+      font-weight: 400;
+      line-height: 1;
+      letter-spacing: -0.04em;
+    }
+
+    .today-number span {
+      color: var(--muted);
+      font-size: 11px;
+    }
+
+    .round-dots {
+      display: flex;
+      gap: 7px;
+      margin-top: 15px;
+    }
+
+    .round-dot {
+      width: 100%;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--track);
+      transition: background 0.3s;
+    }
+
+    .round-dot.is-filled {
+      background: var(--accent);
+    }
+
+    .stat-line {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 16px;
+      padding-top: 14px;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 11px;
+    }
+
+    .stat-line b {
+      color: var(--ink);
+      font-family: var(--mono);
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    .quote-card {
+      position: relative;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      min-height: 130px;
+      padding: 20px;
+      overflow: hidden;
+      border-radius: 22px;
+      background: var(--accent-soft);
+      color: var(--accent-ink);
+      transition: background 0.4s ease;
+    }
+
+    .quote-card::after {
+      content: "”";
+      position: absolute;
+      right: 8px;
+      bottom: -18px;
+      font-family: var(--serif);
+      font-size: 100px;
+      line-height: 1;
+      opacity: 0.18;
+      pointer-events: none;
+    }
+
+    .quote-card p {
+      position: relative;
+      z-index: 1;
+      margin: 0;
+      font-family: var(--serif);
+      font-size: 15px;
+      line-height: 1.8;
+    }
+
+    .quote-card span {
+      position: relative;
+      z-index: 1;
+      margin-top: 12px;
+      font-family: var(--mono);
+      font-size: 8px;
+      letter-spacing: 0.12em;
+      opacity: 0.66;
+    }
+
+    .sound-btn {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      width: 100%;
+      min-height: 42px;
+      padding: 0 15px;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: transparent;
+      color: var(--muted);
+      font-size: 11px;
+      transition: border-color 0.2s, color 0.2s, background 0.2s;
+    }
+
+    .sound-btn:hover {
+      border-color: var(--ink);
+      color: var(--ink);
+      background: rgba(255, 253, 248, 0.55);
+    }
+
+    .sound-btn .state {
+      color: var(--ink);
+      font-family: var(--mono);
+      font-size: 9px;
+      letter-spacing: 0.06em;
+    }
+
+    .keys {
+      margin: 8px 2px 0;
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 8px;
+      letter-spacing: 0.06em;
+      line-height: 1.8;
+      opacity: 0.72;
+    }
+
+    @media (max-width: 820px) {
+      .layout {
+        grid-template-columns: 1fr;
+      }
+
+      .side {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+      }
+
+      .sound-btn,
+      .keys {
+        grid-column: 1 / -1;
+      }
+    }
+
+    @media (max-width: 560px) {
+      .app {
+        padding: 20px 14px 30px;
+      }
+
+      .top {
+        align-items: flex-start;
+        margin-bottom: 20px;
+      }
+
+      .top-date {
+        padding: 6px 9px;
+        font-size: 9px;
+      }
+
+      .timer-card {
+        border-radius: 24px;
+        padding: 16px 14px 20px;
+      }
+
+      .mode-tabs {
+        max-width: none;
+      }
+
+      .mode-tab {
+        min-height: 34px;
+        padding: 0 5px;
+        font-size: 11px;
+      }
+
+      .mode-tab span {
+        display: none;
+      }
+
+      .dial-wrap {
+        width: min(300px, 80vw);
+        margin-top: 12px;
+      }
+
+      .time-display {
+        font-size: clamp(54px, 17vw, 68px);
+      }
+
+      .start-btn {
+        min-width: 140px;
+        min-height: 46px;
+      }
+
+      .reset-btn {
+        width: 46px;
+        height: 46px;
+      }
+
+      .side {
+        grid-template-columns: 1fr;
+      }
+
+      .side-card {
+        padding: 17px;
+        border-radius: 18px;
+      }
+
+      .quote-card {
+        min-height: 110px;
+        border-radius: 18px;
+      }
+
+      .hint {
+        margin-top: 12px;
+        font-size: 10px;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *,
+      *::before,
+      *::after {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
+  </style>
+</head>
+<body data-mode="focus">
+  <main class="app">
+    <header class="top">
+      <div>
+        <p class="eyebrow">Focus Timer / 一隅</p>
+        <h1>番茄钟</h1>
+      </div>
+      <div class="top-date"><span class="sun" aria-hidden="true"></span><span id="todayDate">今天</span></div>
+    </header>
+
+    <div class="layout">
+      <section class="timer-card" aria-label="番茄钟计时器">
+        <div class="mode-tabs" role="group" aria-label="选择计时模式">
+          <button class="mode-tab" type="button" data-mode="focus" aria-pressed="true">专注 <span>25</span></button>
+          <button class="mode-tab" type="button" data-mode="short" aria-pressed="false">短休息 <span>5</span></button>
+          <button class="mode-tab" type="button" data-mode="long" aria-pressed="false">长休息 <span>15</span></button>
+        </div>
+
+        <div class="dial-wrap">
+          <svg class="dial" viewBox="0 0 340 340" role="img" aria-label="计时进度">
+            <circle class="outer-dots" cx="170" cy="170" r="158"></circle>
+            <circle class="track" cx="170" cy="170" r="144"></circle>
+            <circle class="progress" id="ringProgress" cx="170" cy="170" r="144" transform="rotate(-90 170 170)"></circle>
+            <circle class="pin" cx="170" cy="26" r="4"></circle>
+          </svg>
+          <div class="dial-inner">
+            <span class="status-label" id="statusLabel" aria-live="polite">准备开始</span>
+            <div class="time-display" id="timeDisplay">25:00</div>
+            <span class="round-label" id="roundLabel">第 1 轮 · 25 分钟</span>
+          </div>
+        </div>
+
+        <div class="controls">
+          <button class="start-btn" id="startBtn" type="button">开始专注</button>
+          <button class="reset-btn" id="resetBtn" type="button" aria-label="重置当前计时" title="重置当前计时">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/>
+            </svg>
+          </button>
+        </div>
+        <p class="hint" id="hint">点开始，给自己 25 分钟。中途走神也没关系，回来就好。</p>
+      </section>
+
+      <aside class="side">
+        <div class="side-card">
+          <p class="eyebrow">Today</p>
+          <div class="today-number"><b id="statCount">0</b><span>个番茄</span></div>
+          <div class="round-dots" id="roundDots" aria-hidden="true">
+            <span class="round-dot"></span><span class="round-dot"></span><span class="round-dot"></span><span class="round-dot"></span>
+          </div>
+          <div class="stat-line"><span>今日专注</span><b><span id="statMinutes">0</span> min</b></div>
+        </div>
+
+        <div class="quote-card">
+          <p>不是把一天塞满，<br>而是给一件事完整的时间。</p>
+          <span>ONE THING AT A TIME</span>
+        </div>
+
+        <button class="sound-btn" id="soundBtn" type="button" aria-pressed="true">
+          <span>🔔 完成时提醒</span>
+          <span class="state" id="soundState">ON</span>
+        </button>
+        <p class="keys">SPACE 开始 / 暂停 · R 重置</p>
+      </aside>
+    </div>
+  </main>
+
+  <script>
+    (function () {
+      "use strict";
+
+      var KEY = "yiyu.pomodoro.v1";
+      var MODES = {
+        focus: { label: "专注", minutes: 25, seconds: 25 * 60, start: "开始专注", hint: "点开始，给自己 25 分钟。中途走神也没关系，回来就好。" },
+        short: { label: "短休息", minutes: 5, seconds: 5 * 60, start: "开始休息", hint: "站起来，喝口水。5 分钟之后回来。" },
+        long: { label: "长休息", minutes: 15, seconds: 15 * 60, start: "开始休息", hint: "四个番茄之后，值得一段长一点的休息。" }
+      };
+      var RING_LENGTH = 2 * Math.PI * 144;
+
+      var el = {
+        body: document.body,
+        tabs: Array.prototype.slice.call(document.querySelectorAll(".mode-tab")),
+        ring: document.getElementById("ringProgress"),
+        time: document.getElementById("timeDisplay"),
+        status: document.getElementById("statusLabel"),
+        round: document.getElementById("roundLabel"),
+        start: document.getElementById("startBtn"),
+        reset: document.getElementById("resetBtn"),
+        hint: document.getElementById("hint"),
+        count: document.getElementById("statCount"),
+        minutes: document.getElementById("statMinutes"),
+        dots: Array.prototype.slice.call(document.querySelectorAll(".round-dot")),
+        sound: document.getElementById("soundBtn"),
+        soundState: document.getElementById("soundState"),
+        date: document.getElementById("todayDate")
+      };
+
+      var timerId = null;
+      var audioContext = null;
+      var recoveredExpiry = false;
+      var state = loadState();
+
+      function todayKey() {
+        var now = new Date();
+        return now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0") + "-" + String(now.getDate()).padStart(2, "0");
+      }
+
+      function initialState() {
+        return {
+          mode: "focus",
+          running: false,
+          endAt: null,
+          remaining: MODES.focus.seconds,
+          completed: 0,
+          focusMinutes: 0,
+          date: todayKey(),
+          sound: true
+        };
+      }
+
+      function loadState() {
+        var base = initialState();
+        var raw = null;
+
+        try {
+          raw = JSON.parse(localStorage.getItem(KEY) || "null");
+        } catch (error) {
+          return base;
+        }
+
+        if (!raw || typeof raw !== "object") return base;
+
+        var next = Object.assign(base, raw);
+
+        if (!MODES[next.mode]) next.mode = "focus";
+        next.completed = Number.isFinite(next.completed) && next.completed >= 0 ? Math.floor(next.completed) : 0;
+        next.focusMinutes = Number.isFinite(next.focusMinutes) && next.focusMinutes >= 0 ? Math.floor(next.focusMinutes) : 0;
+        next.sound = next.sound !== false;
+        next.remaining = Number.isFinite(next.remaining) ? Math.max(0, Math.min(MODES[next.mode].seconds, Math.ceil(next.remaining))) : MODES[next.mode].seconds;
+
+        if (next.date !== todayKey()) {
+          next.date = todayKey();
+          next.completed = 0;
+          next.focusMinutes = 0;
+        }
+
+        if (next.running && typeof next.endAt === "number") {
+          var left = Math.ceil((next.endAt - Date.now()) / 1000);
+          if (left > 0) {
+            next.remaining = Math.min(MODES[next.mode].seconds, left);
+          } else {
+            next.running = false;
+            next.endAt = null;
+            next.remaining = 0;
+            recoveredExpiry = true;
+          }
+        } else {
+          next.running = false;
+          next.endAt = null;
+        }
+
+        return next;
+      }
+
+      function saveState() {
+        try {
+          localStorage.setItem(KEY, JSON.stringify(state));
+        } catch (error) {
+          /* The timer still works if storage is unavailable. */
+        }
+      }
+
+      function ensureToday() {
+        if (state.date === todayKey()) return;
+        state.date = todayKey();
+        state.completed = 0;
+        state.focusMinutes = 0;
+        saveState();
+      }
+
+      function format(seconds) {
+        var safe = Math.max(0, Math.ceil(seconds));
+        return String(Math.floor(safe / 60)).padStart(2, "0") + ":" + String(safe % 60).padStart(2, "0");
+      }
+
+      function currentDuration() {
+        return MODES[state.mode].seconds;
+      }
+
+      function weekday() {
+        return ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"][new Date().getDay()];
+      }
+
+      function updateDate() {
+        var now = new Date();
+        el.date.textContent = (now.getMonth() + 1) + "月" + now.getDate() + "日 · " + weekday();
+      }
+
+      function cycleCount() {
+        if (state.completed === 0) return 0;
+        var rest = state.completed % 4;
+        return rest === 0 ? 4 : rest;
+      }
+
+      function render() {
+        var duration = currentDuration();
+        var remaining = Math.max(0, Math.min(duration, state.remaining));
+        var fraction = duration > 0 ? remaining / duration : 0;
+
+        el.body.dataset.mode = state.mode;
+        el.time.textContent = format(remaining);
+        el.ring.style.strokeDasharray = RING_LENGTH + " " + RING_LENGTH;
+        el.ring.style.strokeDashoffset = String(RING_LENGTH * (1 - fraction));
+
+        el.tabs.forEach(function (tab) {
+          tab.setAttribute("aria-pressed", tab.dataset.mode === state.mode ? "true" : "false");
+        });
+
+        var status = "准备开始";
+        if (state.running) status = state.mode === "focus" ? "正在专注" : "正在休息";
+        else if (remaining === 0) status = "完成了";
+        else if (remaining < duration) status = "已暂停";
+        el.status.textContent = status;
+
+        if (state.running) el.start.textContent = "暂停";
+        else if (remaining < duration) el.start.textContent = "继续";
+        else el.start.textContent = MODES[state.mode].start;
+
+        if (state.mode === "focus") {
+          el.round.textContent = "第 " + (cycleCount() + 1) + " 轮 · " + MODES.focus.minutes + " 分钟";
+        } else {
+          el.round.textContent = MODES[state.mode].label + " · " + MODES[state.mode].minutes + " 分钟";
+        }
+
+        el.count.textContent = String(state.completed);
+        el.minutes.textContent = String(state.focusMinutes);
+
+        var filled = cycleCount();
+        el.dots.forEach(function (dot, index) {
+          dot.classList.toggle("is-filled", index < filled);
+        });
+
+        el.sound.setAttribute("aria-pressed", state.sound ? "true" : "false");
+        el.soundState.textContent = state.sound ? "ON" : "OFF";
+        el.sound.querySelector("span:first-child").textContent = state.sound ? "🔔 完成时提醒" : "🔕 提醒已关闭";
+
+        document.title = format(remaining) + " · " + MODES[state.mode].label + " — 番茄钟";
+      }
+
+      function setHint(text) {
+        el.hint.textContent = text;
+      }
+
+      function clearTimer() {
+        if (timerId) {
+          window.clearInterval(timerId);
+          timerId = null;
+        }
+      }
+
+      function ensureAudio() {
+        try {
+          var AudioCtor = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtor) return null;
+          if (!audioContext) audioContext = new AudioCtor();
+          if (audioContext.state === "suspended") audioContext.resume();
+          return audioContext;
+        } catch (error) {
+          return null;
+        }
+      }
+
+      function chime() {
+        if (!state.sound) return;
+        var ctx = ensureAudio();
+        if (!ctx) return;
+
+        var notes = [659.25, 783.99, 987.77];
+        var now = ctx.currentTime;
+
+        notes.forEach(function (frequency, index) {
+          var oscillator = ctx.createOscillator();
+          var gain = ctx.createGain();
+          var start = now + index * 0.16;
+
+          oscillator.type = "sine";
+          oscillator.frequency.value = frequency;
+          gain.gain.setValueAtTime(0, start);
+          gain.gain.linearRampToValueAtTime(0.16, start + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.001, start + 0.7);
+
+          oscillator.connect(gain);
+          gain.connect(ctx.destination);
+          oscillator.start(start);
+          oscillator.stop(start + 0.72);
+        });
+      }
+
+      function tick() {
+        ensureToday();
+
+        if (!state.running || typeof state.endAt !== "number") return;
+
+        var left = state.endAt - Date.now();
+        state.remaining = Math.max(0, Math.ceil(left / 1000));
+
+        if (left <= 0) {
+          finishSession();
+          return;
+        }
+
+        render();
+      }
+
+      function startTimer() {
+        if (state.running) {
+          var left = typeof state.endAt === "number" ? Math.ceil((state.endAt - Date.now()) / 1000) : state.remaining;
+          state.running = false;
+          state.endAt = null;
+          state.remaining = Math.max(0, left);
+          clearTimer();
+          saveState();
+          render();
+          setHint("停一下也好。想继续时，按「继续」。");
+          return;
+        }
+
+        if (state.remaining <= 0) state.remaining = currentDuration();
+
+        ensureAudio();
+        state.running = true;
+        state.endAt = Date.now() + state.remaining * 1000;
+        saveState();
+        render();
+        setHint(state.mode === "focus" ? "计时中。把手机翻过去，只做眼前这一件事。" : "休息中。离开屏幕，去接杯水。");
+
+        clearTimer();
+        timerId = window.setInterval(tick, 250);
+      }
+
+      function finishSession() {
+        clearTimer();
+        var finished = state.mode;
+        state.running = false;
+        state.endAt = null;
+        state.remaining = 0;
+
+        if (finished === "focus") {
+          state.completed += 1;
+          state.focusMinutes += MODES.focus.minutes;
+          chime();
+          state.mode = state.completed % 4 === 0 ? "long" : "short";
+          state.remaining = MODES[state.mode].seconds;
+          saveState();
+          render();
+          setHint(
+            state.mode === "long"
+              ? "四个番茄完成了。去倒杯水，看看窗外，给自己 15 分钟。"
+              : "一个番茄完成。站起来伸个懒腰，5 分钟后回来。"
+          );
+        } else {
+          state.mode = "focus";
+          state.remaining = MODES.focus.seconds;
+          saveState();
+          render();
+          setHint("休息结束。准备好了，就开始下一轮。");
+        }
+      }
+
+      function switchMode(mode) {
+        if (!MODES[mode] || mode === state.mode) return;
+        clearTimer();
+        state.mode = mode;
+        state.running = false;
+        state.endAt = null;
+        state.remaining = MODES[mode].seconds;
+        saveState();
+        render();
+        setHint(MODES[mode].hint);
+      }
+
+      function resetTimer() {
+        clearTimer();
+        state.running = false;
+        state.endAt = null;
+        state.remaining = currentDuration();
+        saveState();
+        render();
+        setHint("已重置。随时可以重新开始。");
+      }
+
+      el.tabs.forEach(function (tab) {
+        tab.addEventListener("click", function () {
+          switchMode(tab.dataset.mode);
+        });
+      });
+
+      el.start.addEventListener("click", startTimer);
+      el.reset.addEventListener("click", resetTimer);
+
+      el.sound.addEventListener("click", function () {
+        state.sound = !state.sound;
+        saveState();
+        render();
+        if (state.sound) ensureAudio();
+        setHint(state.sound ? "完成时会响一声，不会太吵。" : "提醒已关闭，计时结束只会在页面上提示。");
+      });
+
+      document.addEventListener("keydown", function (event) {
+        var tag = event.target && event.target.tagName;
+        if (tag === "BUTTON" || tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+
+        if (event.code === "Space") {
+          event.preventDefault();
+          startTimer();
+        } else if (event.key === "r" || event.key === "R") {
+          event.preventDefault();
+          resetTimer();
+        }
+      });
+
+      document.addEventListener("visibilitychange", function () {
+        if (!document.hidden) tick();
+      });
+
+      updateDate();
+      window.setInterval(updateDate, 60000);
+
+      if (recoveredExpiry) {
+        finishSession();
+        setHint("上次离开时，这个番茄刚好走完了。已经替你记上。");
+      } else {
+        render();
+        if (state.running) {
+          clearTimer();
+          timerId = window.setInterval(tick, 250);
+        }
+      }
+
+      if (state.running) {
+        setHint(state.mode === "focus" ? "计时中。把手机翻过去，只做眼前这一件事。" : "休息中。离开屏幕，去接杯水。");
+      } else if (state.remaining < currentDuration() && state.remaining > 0) {
+        setHint("上次停在这里。按「继续」接着来。");
+      }
+    })();
+  </script>
+</body>
+</html>

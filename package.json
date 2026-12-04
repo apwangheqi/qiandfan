@@ -1,0 +1,19 @@
+{
+  "name": "yiyu-studio",
+  "version": "3.0.0",
+  "private": true,
+  "type": "module",
+  "description": "一隅 · qi & fan 的私人网站与小程序抽屉",
+  "scripts": {
+    "start": "node tools/serve.mjs",
+    "build": "node tools/build.mjs",
+    "new": "node tools/new-app.mjs"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "pg": "^8.13.1"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

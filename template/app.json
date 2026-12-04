@@ -1,0 +1,9 @@
+{
+  "name": "{{APP_NAME}}",
+  "description": "{{APP_DESC}}",
+  "icon": "{{APP_ICON}}",
+  "tone": "clay",
+  "category": "实验",
+  "tags": ["实验", "小程序"],
+  "order": 99
+}

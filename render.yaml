@@ -1,0 +1,40 @@
+# Render Blueprint for 一隅 · YIYU STUDIO
+#
+# 使用方法：
+# 1. 把本文件夹内容推到 GitHub（render.yaml 在仓库根目录）
+# 2. Render → New + → Blueprint → 选择仓库
+# 3. 按提示填写 qi / fan 账号密码和 Neon DATABASE_URL
+# 4. Apply / Deploy
+#
+# 重要：
+# - 这是 Node Web Service，不是 Static Site。
+# - 启动命令固定为 node tools/serve.mjs。
+# - 密码只放在环境变量里，绝不写进源码。
+# - 临时账号存 Neon PostgreSQL；主账号 qi/fan 从环境变量读取。
+
+services:
+  - type: web
+    name: yiyu-studio
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm install
+    startCommand: node tools/serve.mjs
+    healthCheckPath: /healthz
+    envVars:
+      - key: ADMIN_QI_USER
+        sync: false
+      - key: ADMIN_QI_PASS
+        sync: false
+      - key: ADMIN_FAN_USER
+        sync: false
+      - key: ADMIN_FAN_PASS
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: AUTH_SESSION_DAYS
+        value: "7"
+      - key: HOST
+        value: 0.0.0.0
+      - key: NODE_ENV
+        value: production
