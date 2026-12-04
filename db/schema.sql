@@ -31,3 +31,37 @@ CREATE TABLE IF NOT EXISTS coldwar_letters (
 );
 
 CREATE INDEX IF NOT EXISTS coldwar_letters_session_idx ON coldwar_letters (session_id, id);
+
+CREATE TABLE IF NOT EXISTS warm_vows (
+  id SERIAL PRIMARY KEY,
+  body TEXT NOT NULL,
+  created_by TEXT NOT NULL,
+  confirmed_by TEXT,
+  confirmed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS warm_fragments (
+  id SERIAL PRIMARY KEY,
+  kind TEXT NOT NULL DEFAULT 'text',
+  title TEXT,
+  body TEXT,
+  happened_at DATE,
+  created_by TEXT NOT NULL,
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS warm_letters (
+  id SERIAL PRIMARY KEY,
+  kind TEXT NOT NULL DEFAULT 'daily',
+  sender TEXT NOT NULL,
+  body TEXT NOT NULL,
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS warm_state (
+  id BOOLEAN PRIMARY KEY DEFAULT true,
+  farewell_at TIMESTAMPTZ,
+  frozen_at TIMESTAMPTZ,
+  frozen_by TEXT
+);
