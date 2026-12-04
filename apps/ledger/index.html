@@ -1,0 +1,435 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>离线做账台 · 一隅</title>
+<link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
+<style>
+:root{
+  --paper:#f5f0e6; --paper-2:#fffdf8; --ink:#26231d; --muted:#7d7466;
+  --line:rgba(38,35,29,.16); --accent:#5f7d63; --accent-soft:rgba(95,125,99,.12);
+  --danger:#b64b38; --serif:"Songti SC","STSong","Noto Serif SC","SimSun",serif;
+  --sans:"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Segoe UI",system-ui,sans-serif;
+  --mono:"SFMono-Regular","Cascadia Code",Consolas,monospace;
+}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:var(--paper);color:var(--ink);font-family:var(--sans);-webkit-font-smoothing:antialiased}
+body::before{content:"";position:fixed;inset:0;pointer-events:none;background:radial-gradient(circle at 20% 0%,rgba(95,125,99,.14),transparent 36%)}
+.page{position:relative;z-index:1;width:min(1180px,100%);margin:0 auto;padding:28px 18px 48px}
+.top{display:flex;align-items:flex-end;justify-content:space-between;gap:18px;padding-bottom:20px;border-bottom:1px solid var(--line)}
+.eyebrow{margin:0 0 6px;color:var(--muted);font-family:var(--mono);font-size:10px;letter-spacing:.18em}
+h1{margin:0;font-family:var(--serif);font-size:clamp(28px,4vw,38px)}
+.subtitle{margin:8px 0 0;color:var(--muted);font-size:13px;line-height:1.7;max-width:720px}
+.notice{margin-top:12px;padding:10px 13px;border:1px solid var(--line);border-radius:14px;background:var(--paper-2);color:var(--muted);font-size:12px;line-height:1.7}
+.tabs{display:flex;flex-wrap:wrap;gap:8px;margin:22px 0 18px}
+.tab{border:1px solid var(--line);background:var(--paper-2);border-radius:999px;padding:10px 16px;font-size:13px;color:var(--muted)}
+.tab.active{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.panel{display:none}
+.panel.active{display:block}
+.card{background:var(--paper-2);border:1px solid var(--line);border-radius:20px;padding:20px;margin-bottom:18px;box-shadow:0 18px 36px -28px rgba(38,35,29,.5)}
+.card h2{margin:0 0 6px;font-family:var(--serif);font-size:20px}
+.card-desc{margin:0 0 16px;color:var(--muted);font-size:12px;line-height:1.7}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(120px,1fr));gap:12px}
+.field label{display:block;margin-bottom:6px;color:var(--muted);font-size:11px}
+.field input,.field select,.field textarea{width:100%;min-height:40px;border:1px solid var(--line);border-radius:12px;background:#fff;padding:9px 11px;font:inherit}
+textarea{min-height:70px;resize:vertical}
+.table-wrap{overflow:auto;border:1px solid var(--line);border-radius:16px}
+table{width:100%;border-collapse:collapse;font-size:12px;min-width:760px}
+th,td{padding:10px 9px;border-bottom:1px solid var(--line);vertical-align:middle;text-align:left}
+th{background:var(--accent-soft);color:var(--ink);font-weight:600;white-space:nowrap}
+td input,td select{width:100%;min-width:90px;border:1px solid transparent;background:transparent;border-radius:8px;padding:7px 8px;font:inherit}
+td input:focus,td select:focus{border-color:var(--accent);background:#fff}
+.num{text-align:right;font-family:var(--mono)}
+.actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+button{cursor:pointer;border:0;border-radius:999px;padding:10px 16px;font:inherit;background:var(--ink);color:var(--paper)}
+button.secondary{background:transparent;color:var(--ink);border:1px solid var(--line)}
+button.danger{background:transparent;color:var(--danger);border:1px solid rgba(182,75,56,.3)}
+button:hover{transform:translateY(-1px)}
+.message{min-height:20px;margin-top:12px;font-size:12px;color:var(--muted)}
+.message.ok{color:var(--accent)}
+.message.error{color:var(--danger)}
+.voucher{border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:12px}
+.voucher-head{display:flex;justify-content:space-between;gap:12px;align-items:center;margin-bottom:10px}
+.badge{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:999px;padding:4px 10px;font-family:var(--mono);font-size:11px;color:var(--muted)}
+.summary-row{display:flex;gap:18px;flex-wrap:wrap;margin-top:14px;color:var(--muted);font-size:12px}
+.summary-row b{color:var(--ink);font-family:var(--mono)}
+.empty{padding:28px;text-align:center;color:var(--muted);font-size:13px}
+.export-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}
+.export-grid button{width:100%;text-align:center}
+@media(max-width:760px){.grid{grid-template-columns:repeat(2,1fr)}.top{flex-direction:column;align-items:flex-start}}
+</style>
+</head>
+<body>
+<main class="page">
+  <header class="top">
+    <div>
+      <p class="eyebrow">OFFLINE LEDGER</p>
+      <h1>离线做账台</h1>
+      <p class="subtitle">先录凭证，再按科目自动生成三栏式、数量金额式、多栏式明细账。</p>
+    </div>
+  </header>
+  <div class="notice">本工具不把账套写入服务器，也不写浏览器本地存储；关闭页面前请点「导出备份」或下载账簿 CSV。</div>
+
+  <nav class="tabs" aria-label="功能页签">
+    <button class="tab active" data-panel="voucher">凭证录入</button>
+    <button class="tab" data-panel="ledger">账簿生成</button>
+    <button class="tab" data-panel="balance">科目余额</button>
+    <button class="tab" data-panel="export">导出备份</button>
+  </nav>
+
+  <section class="panel active" id="panel-voucher">
+    <div class="card">
+      <h2>新增记账凭证</h2>
+      <p class="card-desc">一张凭证内借方合计必须等于贷方合计；数量、单价、费用项目只在对应账簿里使用。</p>
+      <div class="grid">
+        <div class="field"><label>日期</label><input id="vDate" type="date"></div>
+        <div class="field"><label>凭证号</label><input id="vNo" type="text" placeholder="记-001"></div>
+        <div class="field"><label>附件张数</label><input id="vAttach" type="number" min="0" value="0"></div>
+        <div class="field"><label>制单人</label><input id="vMaker" type="text" placeholder="可空"></div>
+      </div>
+      <div class="table-wrap" style="margin-top:16px">
+        <table id="entryTable">
+          <thead><tr>
+            <th>会计科目</th><th>明细/往来</th><th>摘要</th><th>方向</th><th class="num">金额</th><th class="num">数量</th><th class="num">单价</th><th>专栏项目</th><th></th>
+          </tr></thead>
+          <tbody id="entryBody"></tbody>
+        </table>
+      </div>
+      <div class="actions">
+        <button type="button" id="addRow">增加一行</button>
+        <button type="button" id="saveVoucher">保存到当前账套</button>
+        <button type="button" class="secondary" id="clearForm">清空表单</button>
+      </div>
+      <p class="message" id="voucherMessage" role="status"></p>
+    </div>
+
+    <div class="card">
+      <h2>已录入凭证</h2>
+      <p class="card-desc">只存在当前页面内存里；导出备份后才会形成可恢复文件。</p>
+      <div id="voucherList"></div>
+    </div>
+  </section>
+
+  <section class="panel" id="panel-ledger">
+    <div class="card">
+      <div class="grid">
+        <div class="field"><label>选择科目</label><select id="ledgerAccount"></select></div>
+        <div class="field"><label>期初余额</label><input id="openingAmount" type="number" step="0.01" value="0"></div>
+        <div class="field"><label>期初数量</label><input id="openingQty" type="number" step="0.01" value="0"></div>
+        <div class="field"><label>账簿格式</label><input id="ledgerKind" readonly></div>
+      </div>
+      <div class="actions"><button type="button" id="renderLedger">生成明细账</button></div>
+      <p class="message" id="ledgerMessage" role="status"></p>
+    </div>
+    <div class="card"><div id="ledgerOutput" class="table-wrap"></div></div>
+  </section>
+
+  <section class="panel" id="panel-balance">
+    <div class="card">
+      <h2>科目余额表</h2>
+      <p class="card-desc">按科目汇总本期借方、贷方发生额和期末余额；期初余额在账簿页选择科目后录入。</p>
+      <div id="balanceOutput" class="table-wrap"></div>
+    </div>
+  </section>
+
+  <section class="panel" id="panel-export">
+    <div class="card">
+      <h2>导出文件</h2>
+      <p class="card-desc">CSV 可用 Excel 打开；JSON 是账套备份，下次可重新导入继续编制。</p>
+      <div class="export-grid">
+        <button type="button" id="exportVouchers">凭证 CSV</button>
+        <button type="button" id="exportBalance">余额表 CSV</button>
+        <button type="button" id="exportThree">三栏式明细账 CSV</button>
+        <button type="button" id="exportQuantity">数量金额式 CSV</button>
+        <button type="button" id="exportMulti">多栏式明细账 CSV</button>
+        <button type="button" id="exportJson">账套备份 JSON</button>
+      </div>
+      <div class="actions">
+        <label class="secondary" style="display:inline-flex;align-items:center;gap:8px;padding:10px 16px;border:1px solid var(--line);border-radius:999px;cursor:pointer">导入备份 JSON<input id="importFile" type="file" accept="application/json" hidden></label>
+        <button type="button" class="danger" id="resetAll">清空当前页面数据</button>
+      </div>
+      <p class="message" id="exportMessage" role="status"></p>
+    </div>
+  </section>
+</main>
+
+<script>
+const ACCOUNTS = [
+  {code:"1001", name:"库存现金", type:"asset", ledger:"three"},
+  {code:"1002", name:"银行存款", type:"asset", ledger:"three"},
+  {code:"1122", name:"应收账款", type:"asset", ledger:"three"},
+  {code:"1403", name:"原材料", type:"asset", ledger:"quantity"},
+  {code:"1405", name:"库存商品", type:"asset", ledger:"quantity"},
+  {code:"2202", name:"应付账款", type:"liability", ledger:"three"},
+  {code:"2211", name:"应付职工薪酬", type:"liability", ledger:"three"},
+  {code:"4001", name:"实收资本", type:"equity", ledger:"three"},
+  {code:"5001", name:"生产成本", type:"cost", ledger:"multi"},
+  {code:"6001", name:"主营业务收入", type:"income", ledger:"multi"},
+  {code:"6601", name:"销售费用", type:"expense", ledger:"multi"},
+  {code:"6602", name:"管理费用", type:"expense", ledger:"multi"}
+];
+const accountMap = Object.fromEntries(ACCOUNTS.map(a => [a.code, a]));
+let vouchers = [];
+let openings = {};
+let rowSeq = 0;
+
+const $ = (id) => document.getElementById(id);
+const today = new Date().toISOString().slice(0,10);
+$("vDate").value = today;
+
+function accountOption(select, selected){
+  return ACCOUNTS.map(a => `<option value="${a.code}" ${a.code===selected?"selected":""}>${a.code} ${a.name}</option>`).join("");
+}
+function fillAccountSelects(){
+  $("ledgerAccount").innerHTML = accountOption($("ledgerAccount"), ACCOUNTS[0].code);
+}
+function blankRow(){
+  rowSeq += 1;
+  return {key:rowSeq, account:ACCOUNTS[0].code, sub:"", summary:"", dc:"借", amount:"", qty:"", price:"", item:""};
+}
+function renderRows(rows){
+  const list = rows || currentRows();
+  $("entryBody").innerHTML = list.map(row => `
+    <tr data-key="${row.key}">
+      <td><select data-field="account">${accountOption(null,row.account)}</select></td>
+      <td><input data-field="sub" value="${escapeAttr(row.sub)}" placeholder="单位/人员"></td>
+      <td><input data-field="summary" value="${escapeAttr(row.summary)}" placeholder="业务摘要"></td>
+      <td><select data-field="dc"><option value="借" ${row.dc==="借"?"selected":""}>借</option><option value="贷" ${row.dc==="贷"?"selected":""}>贷</option></select></td>
+      <td><input data-field="amount" class="num" type="number" step="0.01" min="0" value="${escapeAttr(row.amount)}"></td>
+      <td><input data-field="qty" class="num" type="number" step="0.01" min="0" value="${escapeAttr(row.qty)}"></td>
+      <td><input data-field="price" class="num" type="number" step="0.01" min="0" value="${escapeAttr(row.price)}"></td>
+      <td><input data-field="item" value="${escapeAttr(row.item)}" placeholder="如：办公费"></td>
+      <td><button type="button" class="danger" data-action="remove-row">删</button></td>
+    </tr>`).join("");
+}
+function currentRows(){
+  return [...document.querySelectorAll("#entryBody tr")].map(tr => ({
+    key:Number(tr.dataset.key),
+    account:tr.querySelector('[data-field="account"]').value,
+    sub:tr.querySelector('[data-field="sub"]').value.trim(),
+    summary:tr.querySelector('[data-field="summary"]').value.trim(),
+    dc:tr.querySelector('[data-field="dc"]').value,
+    amount:tr.querySelector('[data-field="amount"]').value,
+    qty:tr.querySelector('[data-field="qty"]').value,
+    price:tr.querySelector('[data-field="price"]').value,
+    item:tr.querySelector('[data-field="item"]').value.trim()
+  }));
+}
+function escapeAttr(value){ return String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function num(value){ const n = Number(value); return Number.isFinite(n) ? n : 0; }
+function money(n){ return (Math.round(n*100)/100).toLocaleString("zh-CN",{minimumFractionDigits:2,maximumFractionDigits:2}); }
+function setMessage(id, text, kind){ const el=$(id); el.textContent=text; el.className=`message ${kind||""}`; }
+
+document.querySelectorAll(".tab").forEach(btn => btn.addEventListener("click", () => {
+  document.querySelectorAll(".tab").forEach(b => b.classList.remove("active"));
+  document.querySelectorAll(".panel").forEach(p => p.classList.remove("active"));
+  btn.classList.add("active");
+  $(`panel-${btn.dataset.panel}`).classList.add("active");
+}));
+
+$("addRow").addEventListener("click", () => { const rows=currentRows(); rows.push(blankRow()); renderRows(rows); });
+$("entryBody").addEventListener("click", e => {
+  if(e.target.dataset.action === "remove-row"){
+    const rows=currentRows().filter(r => r.key !== Number(e.target.closest("tr").dataset.key));
+    renderRows(rows);
+  }
+});
+$("clearForm").addEventListener("click", () => { $("vNo").value=""; $("vAttach").value="0"; $("vMaker").value=""; renderRows([blankRow(),blankRow()]); setMessage("voucherMessage","已清空表单。","ok"); });
+
+$("saveVoucher").addEventListener("click", () => {
+  const date=$("vDate").value, no=$("vNo").value.trim(), maker=$("vMaker").value.trim(), attach=Number($("vAttach").value||0);
+  const rows=currentRows().filter(r => r.summary || r.amount || r.sub || r.item);
+  if(!date){ return setMessage("voucherMessage","请选择日期。","error"); }
+  if(!no){ return setMessage("voucherMessage","请填写凭证号。","error"); }
+  if(rows.length<2){ return setMessage("voucherMessage","一张凭证至少需要两行分录。","error"); }
+  let debit=0, credit=0;
+  for(const row of rows){
+    const amount=num(row.amount);
+    if(!accountMap[row.account]) return setMessage("voucherMessage","科目不合法。","error");
+    if(amount<=0) return setMessage("voucherMessage","金额必须大于 0。","error");
+    if(row.dc==="借") debit+=amount; else credit+=amount;
+  }
+  if(Math.abs(debit-credit)>0.001) return setMessage("voucherMessage",`借贷不平衡：借方 ${money(debit)}，贷方 ${money(credit)}。`,"error");
+  vouchers.push({id:Date.now(), date, no, maker, attach, rows});
+  renderVouchers();
+  $("vNo").value=""; renderRows([blankRow(),blankRow()]);
+  setMessage("voucherMessage","凭证已加入当前账套。","ok");
+});
+
+function renderVouchers(){
+  if(!vouchers.length){ $("voucherList").innerHTML='<div class="empty">还没有凭证。</div>'; return; }
+  $("voucherList").innerHTML = vouchers.map(v => {
+    const debit=v.rows.filter(r=>r.dc==="借").reduce((s,r)=>s+num(r.amount),0);
+    const credit=v.rows.filter(r=>r.dc==="贷").reduce((s,r)=>s+num(r.amount),0);
+    return `<article class="voucher">
+      <div class="voucher-head">
+        <div><b>${escapeAttr(v.date)} · ${escapeAttr(v.no)}</b> <span class="badge">借 ${money(debit)} / 贷 ${money(credit)}</span></div>
+        <button type="button" class="danger" data-del="${v.id}">删除</button>
+      </div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>科目</th><th>明细</th><th>摘要</th><th>方向</th><th class="num">金额</th><th class="num">数量</th><th>项目</th></tr></thead>
+        <tbody>${v.rows.map(r => `<tr>
+          <td>${accountMap[r.account].code} ${accountMap[r.account].name}</td><td>${escapeAttr(r.sub)}</td><td>${escapeAttr(r.summary)}</td><td>${r.dc}</td><td class="num">${money(num(r.amount))}</td><td class="num">${r.qty?num(r.qty):""}</td><td>${escapeAttr(r.item)}</td>
+        </tr>`).join("")}</tbody>
+      </table></div>
+    </article>`;
+  }).join("");
+}
+$("voucherList").addEventListener("click", e => {
+  const id=Number(e.target.dataset.del);
+  if(id){ vouchers=vouchers.filter(v=>v.id!==id); renderVouchers(); }
+});
+
+function sortedVouchers(){ return [...vouchers].sort((a,b)=> (a.date+a.no).localeCompare(b.date+b.no)); }
+function rowsFor(account){ return sortedVouchers().flatMap(v => v.rows.filter(r=>r.account===account).map(r=>({v,r}))); }
+function normalDirection(type){ return ["asset","expense","cost"].includes(type)?"借":"贷"; }
+
+function ledgerRows(accountCode){
+  const acc=accountMap[accountCode];
+  const open=num(openings[accountCode]?.amount || 0);
+  const openQty=num(openings[accountCode]?.qty || 0);
+  let balance=open, qtyBalance=openQty;
+  return rowsFor(accountCode).map(({v,r}) => {
+    const amount=num(r.amount), qty=num(r.qty);
+    if(acc.ledger==="quantity"){
+      if(r.dc==="借"){ balance+=amount; qtyBalance+=qty; } else { balance-=amount; qtyBalance-=qty; }
+    } else {
+      if(r.dc==="借") balance+=amount; else balance-=amount;
+    }
+    const direction = balance<0 ? (normalDirection(acc.type)==="借"?"贷":"借") : normalDirection(acc.type);
+    return {v,r,amount,qty,price:num(r.price),balance,qtyBalance,direction};
+  });
+}
+
+$("ledgerAccount").addEventListener("change", updateLedgerKind);
+function updateLedgerKind(){
+  const acc=accountMap[$("ledgerAccount").value];
+  $("ledgerKind").value = acc.ledger==="three"?"三栏式":acc.ledger==="quantity"?"数量金额式":"多栏式";
+  if(openings[$("ledgerAccount").value]){
+    $("openingAmount").value=openings[$("ledgerAccount").value].amount||0;
+    $("openingQty").value=openings[$("ledgerAccount").value].qty||0;
+  } else { $("openingAmount").value=0; $("openingQty").value=0; }
+}
+$("renderLedger").addEventListener("click", () => {
+  const code=$("ledgerAccount").value;
+  openings[code]={amount:num($("openingAmount").value), qty:num($("openingQty").value)};
+  const acc=accountMap[code];
+  const rows=ledgerRows(code);
+  if(acc.ledger==="three") renderThree(acc,rows);
+  else if(acc.ledger==="quantity") renderQuantity(acc,rows);
+  else renderMulti(acc,rows);
+  renderBalance();
+});
+
+function renderThree(acc,rows){
+  if(!rows.length){ $("ledgerOutput").innerHTML='<div class="empty">该科目暂无分录。</div>'; return; }
+  $("ledgerOutput").innerHTML=`<table><thead><tr><th>日期</th><th>凭证号</th><th>摘要</th><th class="num">借方</th><th class="num">贷方</th><th>方向</th><th class="num">余额</th></tr></thead><tbody>
+    ${rows.map(x=>`<tr><td>${x.v.date}</td><td>${escapeAttr(x.v.no)}</td><td>${escapeAttr(x.r.summary)}</td><td class="num">${x.r.dc==="借"?money(x.amount):""}</td><td class="num">${x.r.dc==="贷"?money(x.amount):""}</td><td>${x.direction}</td><td class="num">${money(x.balance)}</td></tr>`).join("")}
+  </tbody></table>`;
+}
+function renderQuantity(acc,rows){
+  if(!rows.length){ $("ledgerOutput").innerHTML='<div class="empty">该科目暂无分录。</div>'; return; }
+  $("ledgerOutput").innerHTML=`<table><thead><tr>
+    <th>日期</th><th>凭证号</th><th>摘要</th>
+    <th class="num">收入数量</th><th class="num">收入单价</th><th class="num">收入金额</th>
+    <th class="num">发出数量</th><th class="num">发出单价</th><th class="num">发出金额</th>
+    <th class="num">结存数量</th><th class="num">结存金额</th>
+  </tr></thead><tbody>
+    ${rows.map(x=>`<tr>
+      <td>${x.v.date}</td><td>${escapeAttr(x.v.no)}</td><td>${escapeAttr(x.r.summary)}</td>
+      <td class="num">${x.r.dc==="借"?x.qty:""}</td><td class="num">${x.r.dc==="借"?money(x.price):""}</td><td class="num">${x.r.dc==="借"?money(x.amount):""}</td>
+      <td class="num">${x.r.dc==="贷"?x.qty:""}</td><td class="num">${x.r.dc==="贷"?money(x.price):""}</td><td class="num">${x.r.dc==="贷"?money(x.amount):""}</td>
+      <td class="num">${x.qtyBalance}</td><td class="num">${money(x.balance)}</td>
+    </tr>`).join("")}
+  </tbody></table>`;
+}
+function renderMulti(acc,rows){
+  const items=[...new Set(rows.map(x=>x.r.item||"未分类").filter(Boolean))];
+  if(!rows.length){ $("ledgerOutput").innerHTML='<div class="empty">该科目暂无分录。</div>'; return; }
+  $("ledgerOutput").innerHTML=`<table><thead><tr><th>日期</th><th>凭证号</th><th>摘要</th><th>项目</th><th class="num">借方/发生额</th><th class="num">贷方/转出</th></tr></thead><tbody>
+    ${rows.map(x=>`<tr><td>${x.v.date}</td><td>${escapeAttr(x.v.no)}</td><td>${escapeAttr(x.r.summary)}</td><td>${escapeAttr(x.r.item||"未分类")}</td><td class="num">${x.r.dc==="借"?money(x.amount):""}</td><td class="num">${x.r.dc==="贷"?money(x.amount):""}</td></tr>`).join("")}
+  </tbody></table><p class="message">专栏项目：${items.join("、") || "无"}</p>`;
+}
+
+function accountSummary(){
+  const map={};
+  for(const acc of ACCOUNTS){
+    map[acc.code]={acc,debit:0,credit:0};
+  }
+  for(const v of vouchers) for(const r of v.rows){
+    const s=map[r.account]; if(!s) continue;
+    if(r.dc==="借") s.debit+=num(r.amount); else s.credit+=num(r.amount);
+  }
+  return Object.values(map).filter(s=>s.debit||s.credit||openings[s.acc.code]);
+}
+function renderBalance(){
+  const rows=accountSummary();
+  if(!rows.length){ $("balanceOutput").innerHTML='<div class="empty">暂无发生额。</div>'; return; }
+  $("balanceOutput").innerHTML=`<table><thead><tr><th>科目编码</th><th>科目名称</th><th>类型</th><th class="num">本期借方</th><th class="num">本期贷方</th><th class="num">期末余额</th><th>方向</th></tr></thead><tbody>
+    ${rows.map(({acc,debit,credit}) => {
+      const open=num(openings[acc.code]?.amount||0);
+      let closing=open+debit-credit;
+      const direction=closing<0?(normalDirection(acc.type)==="借"?"贷":"借"):normalDirection(acc.type);
+      return `<tr><td>${acc.code}</td><td>${acc.name}</td><td>${acc.ledger}</td><td class="num">${money(debit)}</td><td class="num">${money(credit)}</td><td class="num">${money(Math.abs(closing))}</td><td>${direction}</td></tr>`;
+    }).join("")}
+  </tbody></table>`;
+}
+
+function csvEscape(value){ const s=String(value??""); return /[",\n]/.test(s)?`"${s.replace(/"/g,'""')}"`:s; }
+function download(filename, text, mime){
+  const blob=new Blob(["\uFEFF"+text],{type:mime||"text/csv;charset=utf-8"});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement("a"); a.href=url; a.download=filename; document.body.append(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+}
+function rowsToCsv(headers, rows){ return [headers, ...rows].map(r=>r.map(csvEscape).join(",")).join("\n"); }
+
+$("exportVouchers").addEventListener("click", () => {
+  const rows=sortedVouchers().flatMap(v=>v.rows.map(r=>[v.date,v.no,v.maker,v.attach,accountMap[r.account].code,accountMap[r.account].name,r.sub,r.summary,r.dc,num(r.amount),r.qty,r.price,r.item]));
+  download("记账凭证.csv", rowsToCsv(["日期","凭证号","制单人","附件张数","科目编码","科目名称","明细","摘要","方向","金额","数量","单价","专栏项目"],rows));
+});
+$("exportBalance").addEventListener("click", () => {
+  const rows=accountSummary().map(({acc,debit,credit})=>{
+    const open=num(openings[acc.code]?.amount||0); const closing=open+debit-credit;
+    return [acc.code,acc.name,acc.ledger,money(debit),money(credit),money(Math.abs(closing)),closing<0?"贷":"借"];
+  });
+  download("科目余额表.csv", rowsToCsv(["科目编码","科目名称","账簿格式","本期借方","本期贷方","期末余额","方向"],rows));
+});
+$("exportThree").addEventListener("click", () => {
+  const rows=[];
+  ACCOUNTS.filter(a=>a.ledger==="three").forEach(a=>ledgerRows(a.code).forEach(x=>rows.push([a.code,a.name,x.v.date,x.v.no,x.r.summary,x.r.dc==="借"?x.amount:"",x.r.dc==="贷"?x.amount:"",x.direction,x.balance])));
+  download("三栏式明细账.csv", rowsToCsv(["科目编码","科目名称","日期","凭证号","摘要","借方","贷方","方向","余额"],rows));
+});
+$("exportQuantity").addEventListener("click", () => {
+  const rows=[];
+  ACCOUNTS.filter(a=>a.ledger==="quantity").forEach(a=>ledgerRows(a.code).forEach(x=>rows.push([a.code,a.name,x.v.date,x.v.no,x.r.summary,x.r.dc==="借"?x.qty:"",x.r.dc==="借"?x.price:"",x.r.dc==="借"?x.amount:"",x.r.dc==="贷"?x.qty:"",x.r.dc==="贷"?x.price:"",x.r.dc==="贷"?x.amount:"",x.qtyBalance,x.balance])));
+  download("数量金额式明细账.csv", rowsToCsv(["科目编码","科目名称","日期","凭证号","摘要","收入数量","收入单价","收入金额","发出数量","发出单价","发出金额","结存数量","结存金额"],rows));
+});
+$("exportMulti").addEventListener("click", () => {
+  const rows=[];
+  ACCOUNTS.filter(a=>a.ledger==="multi").forEach(a=>ledgerRows(a.code).forEach(x=>rows.push([a.code,a.name,x.v.date,x.v.no,x.r.summary,x.r.item||"未分类",x.r.dc==="借"?x.amount:"",x.r.dc==="贷"?x.amount:""])));
+  download("多栏式明细账.csv", rowsToCsv(["科目编码","科目名称","日期","凭证号","摘要","专栏项目","借方发生额","贷方转出"],rows));
+});
+$("exportJson").addEventListener("click", () => {
+  download("账套备份.json", JSON.stringify({version:1, exportedAt:new Date().toISOString(), vouchers, openings},null,2), "application/json;charset=utf-8");
+});
+$("importFile").addEventListener("change", async e => {
+  const file=e.target.files[0]; if(!file) return;
+  try{
+    const data=JSON.parse(await file.text());
+    if(!Array.isArray(data.vouchers)) throw new Error("备份格式不正确");
+    vouchers=data.vouchers; openings=data.openings||{};
+    renderVouchers(); renderBalance(); updateLedgerKind();
+    setMessage("exportMessage","备份已导入当前页面。","ok");
+  }catch(err){ setMessage("exportMessage",err.message,"error"); }
+  e.target.value="";
+});
+$("resetAll").addEventListener("click", () => {
+  if(!confirm("确定清空当前页面里的全部凭证和期初余额吗？此操作不影响已下载的文件。")) return;
+  vouchers=[]; openings={}; renderVouchers(); renderBalance(); setMessage("exportMessage","页面数据已清空。","ok");
+});
+
+fillAccountSelects(); renderRows([blankRow(),blankRow()]); renderVouchers(); renderBalance(); updateLedgerKind();
+</script>
+</body>
+</html>
