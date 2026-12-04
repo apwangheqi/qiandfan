@@ -2384,7 +2384,9 @@ async function handleRequest(req, res) {
     // 背后有代理时原始域名在 x-forwarded-host 里，Host 可能被改成内部主机，优先取前者。
     if (!["GET", "HEAD", "OPTIONS"].includes(method)) {
       const origin = req.headers.origin;
-      if (origin) {
+      // Origin 缺失或为 null（部分内置浏览器/网页视图如此）放行：跨站请求带不上
+      // SameSite=Lax 的会话 Cookie，真正的拦截在鉴权层，这里只挡明确的第三方来源。
+      if (origin && origin !== "null") {
         let originHost = "";
         try {
           originHost = new URL(origin).host;
