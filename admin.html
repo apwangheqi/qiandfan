@@ -330,6 +330,75 @@
       background: color-mix(in srgb, var(--ink) 5%, transparent);
     }
 
+    .field-label {
+      display: block;
+      margin-bottom: 6px;
+      font-size: 11px;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+    }
+
+    .tier-options {
+      display: grid;
+      gap: 8px;
+      margin: 2px 0 4px;
+    }
+
+    .tier-option {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 10px 12px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      cursor: pointer;
+      transition: border-color 0.2s, background 0.2s;
+    }
+
+    .tier-option:hover {
+      border-color: var(--ink);
+    }
+
+    .tier-option input {
+      margin: 3px 0 0;
+      accent-color: var(--accent-deep);
+    }
+
+    .tier-option b {
+      display: block;
+      font-size: 12px;
+    }
+
+    .tier-option small {
+      display: block;
+      margin-top: 3px;
+      color: var(--muted);
+      font-size: 10px;
+      line-height: 1.6;
+    }
+
+    .tier-option:has(input:checked) {
+      border-color: var(--ink);
+      background: color-mix(in srgb, var(--ink) 5%, transparent);
+    }
+
+    .tier-select {
+      margin-left: auto;
+      padding: 5px 8px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: transparent;
+      color: var(--ink);
+      font-size: 11px;
+      font-family: inherit;
+      cursor: pointer;
+    }
+
+    .tier-select:disabled {
+      opacity: 0.5;
+      cursor: wait;
+    }
+
     .account-group {
       margin-top: 18px;
     }
@@ -568,6 +637,26 @@
           <div class="admin-field">
             <label for="newPassword">临时密码</label>
             <input id="newPassword" name="password" type="password" maxlength="72" autocomplete="new-password" placeholder="6–72 字节" required>
+          </div>
+          <div class="admin-field">
+            <span class="field-label">给这位朋友什么权限</span>
+            <div class="tier-options" role="radiogroup" aria-label="临时账号档位">
+              <label class="tier-option">
+                <input type="radio" name="newTier" value="visitor" checked>
+                <b>访客</b>
+                <small>按访客规则来，看不到后台，也用不了上锁的小程序</small>
+              </label>
+              <label class="tier-option">
+                <input type="radio" name="newTier" value="friend">
+                <b>朋友</b>
+                <small>能看、能开全部小程序（含上锁的），后台还是进不去</small>
+              </label>
+              <label class="tier-option">
+                <input type="radio" name="newTier" value="admin">
+                <b>管理员</b>
+                <small>可以进后台，可以建号和收号；管家与上传工坊仍只属于 qi / fan</small>
+              </label>
+            </div>
           </div>
           <button class="admin-submit" id="createButton" type="submit">创建临时账号</button>
           <p class="admin-message" id="createMessage" role="status"></p>
@@ -900,7 +989,9 @@
         name.textContent = account.username;
         const tag = document.createElement("span");
         tag.className = `tag ${isRoot ? "root" : "temp"}`;
-        tag.textContent = isRoot ? "初始账号" : "临时";
+        tag.textContent = isRoot
+          ? "初始账号"
+          : { admin: "管理员", friend: "朋友", visitor: "访客" }[account.tier] || "访客";
         nameLine.append(name, tag);
 
         const meta = document.createElement("div");
@@ -915,6 +1006,22 @@
         row.append(avatar, main);
 
         if (!isRoot) {
+          const tierSelect = document.createElement("select");
+          tierSelect.className = "tier-select";
+          tierSelect.dataset.username = account.username;
+          [
+            ["admin", "管理员"],
+            ["friend", "朋友"],
+            ["visitor", "访客"],
+          ].forEach(([value, label]) => {
+            const option = document.createElement("option");
+            option.value = value;
+            option.textContent = label;
+            if ((account.tier || "visitor") === value) option.selected = true;
+            tierSelect.append(option);
+          });
+          row.append(tierSelect);
+
           const remove = document.createElement("button");
           remove.className = "delete-btn";
           remove.type = "button";
@@ -939,6 +1046,8 @@
       event.preventDefault();
       const username = usernameInput.value.trim().toLowerCase();
       const password = passwordInput.value;
+      const tierInput = document.querySelector('input[name="newTier"]:checked');
+      const tier = tierInput ? tierInput.value : "visitor";
 
       if (username.length < 2 || password.length < 6) {
         setMessage("用户名至少 2 位，密码至少 6 字节。", "error");
@@ -952,18 +1061,44 @@
         const response = await fetch("/api/admin/users", {
           method: "POST",
           headers: { "Content-Type": "application/json", Accept: "application/json" },
-          body: JSON.stringify({ username, password }),
+          body: JSON.stringify({ username, password, tier }),
         });
         const data = await readResponse(response);
         state.users = data.users;
         renderUsers();
         form.reset();
         usernameInput.focus();
-        setMessage(`已为「${username}」创建临时账号。`, "ok");
+        const label = { admin: "管理员", friend: "朋友", visitor: "访客" }[tier] || "访客";
+        setMessage(`已为「${username}」创建临时账号，档位：${label}。`, "ok");
       } catch (error) {
         setMessage(error.message, "error");
       } finally {
         createButton.disabled = false;
+      }
+    });
+
+    list.addEventListener("change", async (event) => {
+      const select = event.target.closest(".tier-select");
+      if (!select) return;
+
+      const username = select.dataset.username;
+      const tier = select.value;
+      select.disabled = true;
+
+      try {
+        const response = await fetch("/api/admin/users", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({ username, tier }),
+        });
+        const data = await readResponse(response);
+        state.users = data.users;
+        renderUsers();
+        const label = { admin: "管理员", friend: "朋友", visitor: "访客" }[tier] || "访客";
+        setMessage(`「${username}」的档位已改为${label}。`, "ok");
+      } catch (error) {
+        setMessage(error.message, "error");
+        select.disabled = false;
       }
     });
 
