@@ -4,6 +4,10 @@
 // 封面是写死的一版设计，这里只管转译、显影与记录。
 // ---------------------------------------------------------------------------
 
+import zlib from "node:zlib";
+import JSZip from "jszip";
+import PptxGenJS from "pptxgenjs";
+
 const DEEPSEEK_BASE = String(process.env.DEEPSEEK_BASE_URL || "https://api.deepseek.com").replace(/\/+$/, "");
 const DEEPSEEK_MODEL = String(process.env.DEEPSEEK_MODEL || "deepseek-flash");
 
@@ -114,6 +118,102 @@ async function readJsonBody(req) {
     error.status = 400;
     throw error;
   }
+}
+
+async function readRawBody(req, limit = 12 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.setEncoding("binary");
+    req.on("data", (chunk) => {
+      size += Buffer.byteLength(chunk, "binary");
+      if (size > limit) {
+        const error = new Error("文件太大了。");
+        error.status = 413;
+        reject(error);
+        req.destroy();
+        return;
+      }
+      chunks.push(Buffer.from(chunk, "binary"));
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 文稿解析：pptx / docx 走 zip，pdf 做尽力而为的文字抽取
+// ---------------------------------------------------------------------------
+const ENTITY = {
+  "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"',
+  "&apos;": "'", "&#39;": "'", "&nbsp;": " ",
+};
+
+function unescapeXml(value) {
+  return String(value).replace(/&(amp|lt|gt|quot|apos|#39|nbsp);/g, (m) => ENTITY[m] || " ");
+}
+
+function cleanLines(lines) {
+  return lines
+    .map((line) => unescapeXml(line).replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+}
+
+async function parseDocx(buffer) {
+  const zip = await JSZip.loadAsync(buffer);
+  const doc = zip.file("word/document.xml");
+  if (!doc) throw new Error("这不是能识别的 Word 文档。");
+  const xml = await doc.async("string");
+  const paragraphs = xml.split(/<w:p(?:\s|>)/).slice(1);
+  const lines = paragraphs.map((para) => {
+    const texts = [...para.matchAll(/<w:t[^>]*>([\s\S]*?)<\/w:t>/g)].map((m) => m[1]);
+    return texts.join("");
+  });
+  return cleanLines(lines);
+}
+
+async function parsePptx(buffer) {
+  const zip = await JSZip.loadAsync(buffer);
+  const slideNames = Object.keys(zip.files)
+    .filter((name) => /^ppt\/slides\/slide\d+\.xml$/i.test(name))
+    .sort((a, b) => (Number(a.match(/\d+/)[0]) || 0) - (Number(b.match(/\d+/)[0]) || 0));
+  if (!slideNames.length) throw new Error("这不是能识别的 PPT 文稿。");
+  const lines = [];
+  for (const name of slideNames) {
+    const xml = await zip.file(name).async("string");
+    const texts = [...xml.matchAll(/<a:t>([\s\S]*?)<\/a:t>/g)].map((m) => m[1]);
+    const line = cleanLines(texts).join(" ");
+    if (line) lines.push(line);
+  }
+  return lines;
+}
+
+function parsePdf(buffer) {
+  const collected = [];
+  const parts = buffer.toString("binary").split(/stream\r?\n/);
+  for (let i = 1; i < parts.length; i += 1) {
+    const segment = parts[i].split(/\r?\nendstream/)[0];
+    let source = segment;
+    try {
+      source = zlib.inflateSync(Buffer.from(segment, "binary")).toString("latin1");
+    } catch {
+      try {
+        source = zlib.inflateRawSync(Buffer.from(segment, "binary")).toString("latin1");
+      } catch {
+        source = segment;
+      }
+    }
+    const strings = source.match(/\((?:[^()\\]|\\.)*\)/g) || [];
+    for (const item of strings) {
+      collected.push(item.slice(1, -1).replace(/\\([\\()])/g, "$1"));
+    }
+  }
+  return cleanLines([collected.join(" ")]);
+}
+
+function titleFrom(lines) {
+  const first = lines[0] || "未命名";
+  return first.replace(/[\\/:*?"<>|]/g, " ").slice(0, 40).trim() || "未命名";
 }
 
 // ---------------------------------------------------------------------------
@@ -245,6 +345,43 @@ function normalizeImagery(value) {
 // ---------------------------------------------------------------------------
 function arkConfigured() {
   return Boolean(String(process.env.ARK_API_KEY || "").trim());
+}
+
+async function fetchImageDataUrl(url) {
+  const response = await fetch(url);
+  if (!response.ok) return null;
+  const buffer = Buffer.from(await response.arrayBuffer());
+  const mime = String(response.headers.get("content-type") || "image/png").split(";")[0];
+  return `data:${mime};base64,${buffer.toString("base64")}`;
+}
+
+function deckSections(text) {
+  const paras = text.split(/\n+/).map((p) => p.trim()).filter(Boolean);
+  if (!paras.length) return [];
+  const sections = [];
+  let current = null;
+  for (const paragraph of paras) {
+    const isHeading =
+      paragraph.length <= 24 &&
+      paragraph.split(/[，。；;：:！？!?,、\s]/).length <= 7 &&
+      !/[。；;！？!?]$/.test(paragraph);
+    if (isHeading) {
+      if (current) sections.push(current);
+      current = { title: paragraph, body: [] };
+    } else {
+      if (!current) current = { title: "", body: [] };
+      current.body.push(paragraph);
+    }
+  }
+  if (current) sections.push(current);
+  if (sections.every((section) => !section.title)) {
+    const chunked = [];
+    for (let i = 0; i < paras.length; i += 3) {
+      chunked.push({ title: "", body: paras.slice(i, i + 3) });
+    }
+    return chunked.slice(0, 12);
+  }
+  return sections.slice(0, 12);
 }
 
 async function renderImage(prompt) {
@@ -457,6 +594,167 @@ async function handleHistory(req, res, ctx) {
   methodNotAllowed(res, "GET, DELETE");
 }
 
+async function handleIngest(req, res, ctx) {
+  if (req.method !== "POST") return methodNotAllowed(res, "POST");
+  let body;
+  try {
+    const raw = await readRawBody(req);
+    body = raw.toString("utf8").trim() ? JSON.parse(raw.toString("utf8")) : {};
+  } catch (error) {
+    json(res, error.status || 400, { ok: false, error: error.status ? error.message : "请求体不是合法 JSON。" });
+    return;
+  }
+
+  const filename = String(body.filename || "").trim();
+  const raw = String(body.content || "");
+  if (!raw) {
+    json(res, 400, { ok: false, error: "先选一份文件。" });
+    return;
+  }
+  const base64 = raw.startsWith("data:") ? raw.split(",")[1] : raw;
+  let buffer;
+  try {
+    buffer = Buffer.from(base64, "base64");
+  } catch {
+    json(res, 400, { ok: false, error: "文件读不出来。" });
+    return;
+  }
+
+  const ext = filename.split(".").pop().toLowerCase();
+  let lines;
+  try {
+    if (ext === "docx") lines = await parseDocx(buffer);
+    else if (ext === "pptx") lines = await parsePptx(buffer);
+    else if (ext === "pdf") lines = parsePdf(buffer);
+    else {
+      json(res, 400, { ok: false, error: "这一版只收 pptx、docx、pdf。" });
+      return;
+    }
+  } catch (error) {
+    json(res, error.status || 400, { ok: false, error: error.message });
+    return;
+  }
+
+  const text = lines.join("\n").trim();
+  if (!text) {
+    json(res, 422, { ok: false, error: "这份文件里没抽到可复制的文字，扫描版请先转成文字版。" });
+    return;
+  }
+  json(res, 200, { ok: true, text, title: titleFrom(lines), words: text.length });
+}
+
+async function handleDeck(req, res, ctx) {
+  if (req.method !== "POST") return methodNotAllowed(res, "POST");
+  const body = await readJsonBody(req).catch((error) => {
+    json(res, error.status || 400, { ok: false, error: error.message });
+    return null;
+  });
+  if (body === null) return;
+
+  const text = cleanLine(body.text || "", 12000);
+  if (!text) {
+    json(res, 400, { ok: false, error: "文稿是空的。" });
+    return;
+  }
+  const palette = Array.isArray(body.palette) ? body.palette : [];
+  const accent = /^#[0-9A-F]{6}$/.test(palette[0]?.hex || "") ? palette[0].hex.slice(1) : "1F1D19";
+  const paper = "F3EFE6";
+  const ink = "1F1D19";
+  const muted = "8B8272";
+  const title = cleanLine(body.title || text.split("\n")[0], 40) || "未命名";
+
+  let pptx;
+  try {
+    pptx = new PptxGenJS();
+    pptx.defineLayout({ name: "YIYU", width: 13.333, height: 7.5 });
+    pptx.layout = "YIYU";
+
+    const cover = pptx.addSlide();
+    cover.background = { color: paper };
+    cover.addText(title, {
+      x: 0.9, y: 2.7, w: 11.5, h: 1.6,
+      fontFace: "Georgia", fontSize: 34, color: ink, valign: "top",
+    });
+    cover.addText("让美学成为美学", {
+      x: 0.9, y: 5.5, w: 11.5, h: 0.5,
+      fontFace: "Georgia", fontSize: 13, color: muted, align: "right",
+    });
+
+    for (const section of deckSections(text)) {
+      const slide = pptx.addSlide();
+      slide.background = { color: paper };
+      if (section.title) {
+        slide.addText(section.title, {
+          x: 0.9, y: 0.8, w: 11.5, h: 0.8,
+          fontFace: "Georgia", fontSize: 23, color: accent,
+        });
+      }
+      slide.addText(section.body.join("\n"), {
+        x: 0.9, y: section.title ? 1.9 : 1.2, w: 11.5, h: 4.8,
+        fontFace: "Georgia", fontSize: 15, color: ink,
+        lineSpacingMultiple: 1.55, valign: "top",
+      });
+    }
+
+    if (body.imageUrl) {
+      try {
+        const dataUrl = await fetchImageDataUrl(body.imageUrl);
+        if (dataUrl) {
+          const visual = pptx.addSlide();
+          visual.background = { color: paper };
+          visual.addImage({
+            data: dataUrl, x: 1.4, y: 0.9, w: 10.5, h: 5.4,
+            sizing: { type: "contain", w: 10.5, h: 5.4 },
+          });
+          if (body.imageModel) {
+            visual.addText(String(body.imageModel), {
+              x: 1.4, y: 6.5, w: 10.5, h: 0.4,
+              fontSize: 10, color: muted, align: "center",
+            });
+          }
+        }
+      } catch {
+        // 图嵌不进去就跳过这一页，不影响整份 PPT。
+      }
+    }
+
+    if (body.visual_tone || body.note) {
+      const noteSlide = pptx.addSlide();
+      noteSlide.background = { color: paper };
+      noteSlide.addText("气 质", {
+        x: 0.9, y: 0.8, w: 11.5, h: 0.6,
+        fontFace: "Georgia", fontSize: 17, color: muted,
+      });
+      noteSlide.addText([body.visual_tone, body.note].filter(Boolean).join("\n\n"), {
+        x: 0.9, y: 1.7, w: 11.5, h: 4.5,
+        fontFace: "Georgia", fontSize: 15, color: ink,
+        lineSpacingMultiple: 1.6, valign: "top",
+      });
+    }
+  } catch (error) {
+    json(res, error.status || 500, { ok: false, error: error.message });
+    return;
+  }
+
+  let buffer;
+  try {
+    buffer = await pptx.write({ outputType: "nodebuffer" });
+  } catch (error) {
+    json(res, 502, { ok: false, error: "PPT 生成失败，再试一次。" });
+    return;
+  }
+
+  const filename = `${title.replace(/\s+/g, "-").replace(/[\\/:*?"<>|]/g, "")}.pptx`;
+  res.writeHead(200, {
+    "Content-Type": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "Content-Disposition": `attachment; filename="${encodeURIComponent(filename)}"`,
+    "Content-Length": buffer.length,
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+  });
+  res.end(buffer);
+}
+
 async function handleStatus(req, res, ctx) {
   json(res, 200, {
     ok: true,
@@ -482,8 +780,10 @@ export async function handleApi(req, res, ctx) {
 
   try {
     if (action === "status") return await handleStatus(req, res, ctx);
+    if (action === "ingest") return await handleIngest(req, res, ctx);
     if (action === "translate") return await handleTranslate(req, res, ctx);
     if (action === "render") return await handleRender(req, res, ctx);
+    if (action === "deck") return await handleDeck(req, res, ctx);
     if (action === "history") return await handleHistory(req, res, ctx);
     json(res, 404, { ok: false, error: "没有这个动作。" });
   } catch (error) {

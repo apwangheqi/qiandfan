@@ -94,6 +94,8 @@ textarea#text{
   font-size:17px;line-height:2;resize:vertical;outline:none;
 }
 textarea#text::placeholder{color:rgba(139,130,114,.55)}
+.fileRow{display:flex;align-items:center;gap:12px;margin-top:16px}
+.fileMeta{font-size:12px;color:var(--muted);letter-spacing:.04em}
 .styleRow{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:22px}
 .chip{border:1px solid var(--hair);border-radius:999px;padding:6px 13px;background:transparent;color:var(--muted);font-size:12px;letter-spacing:.06em;cursor:pointer;transition:.25s}
 .chip:hover{color:var(--ink);border-color:var(--line)}
@@ -169,7 +171,13 @@ button.go[disabled]{opacity:.32;cursor:default;letter-spacing:.3em}
 <main>
   <section class="compose">
     <label class="label" for="text">文 字</label>
-    <textarea id="text" placeholder="放一段文字进来。文稿、策展前言、招牌词、一段论述，都可以。"></textarea>
+    <textarea id="text" placeholder="放一段文字进来。文稿、策展前言、招牌词、一段论述，都可以。也可以上传 pptx / docx / pdf，抽出来的文字会填到这里。"></textarea>
+
+    <div class="fileRow">
+      <input type="file" id="file" accept=".pptx,.docx,.pdf" hidden>
+      <button class="quiet" id="pickFile" type="button">上传文稿</button>
+      <span class="fileMeta" id="fileName"></span>
+    </div>
 
     <div class="styleRow">
       <button class="chip" data-style="人文学术">人文学术</button>
@@ -182,6 +190,7 @@ button.go[disabled]{opacity:.32;cursor:default;letter-spacing:.3em}
     <div class="actions">
       <button class="go" id="translate" disabled>译</button>
       <button class="quiet" id="renderBtn" disabled>显影</button>
+      <button class="quiet" id="deckBtn" disabled>下载 PPT</button>
       <span class="status" id="status"></span>
     </div>
   </section>
@@ -203,11 +212,16 @@ button.go[disabled]{opacity:.32;cursor:default;letter-spacing:.3em}
   const styleEl = $("style");
   const goBtn = $("translate");
   const renderBtn = $("renderBtn");
+  const deckBtn = $("deckBtn");
+  const fileEl = $("file");
+  const pickFile = $("pickFile");
+  const fileName = $("fileName");
   const statusEl = $("status");
   const outEl = $("out");
   const logEl = $("logList");
 
   let current = null;
+  let currentText = "";
   let chosen = "";
 
   document.querySelectorAll(".chip").forEach((chip) => {
@@ -226,6 +240,35 @@ button.go[disabled]{opacity:.32;cursor:default;letter-spacing:.3em}
 
   textEl.addEventListener("input", () => {
     goBtn.disabled = !textEl.value.trim();
+  });
+
+  pickFile.addEventListener("click", () => fileEl.click());
+
+  fileEl.addEventListener("change", async () => {
+    const file = fileEl.files && fileEl.files[0];
+    if (!file) return;
+    pickFile.disabled = true;
+    say("正在读这份文稿…");
+    fileName.textContent = "";
+    try {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(new Error("文件读不出来。"));
+        reader.readAsDataURL(file);
+      });
+      const result = await post("/ingest", { filename: file.name, content: dataUrl });
+      textEl.value = result.text;
+      currentText = result.text;
+      goBtn.disabled = !result.text.trim();
+      fileName.textContent = `${result.title} · ${result.words} 字`;
+      say("");
+    } catch (error) {
+      say(error.message);
+    } finally {
+      pickFile.disabled = false;
+      fileEl.value = "";
+    }
   });
 
   function say(message) {
@@ -281,12 +324,15 @@ button.go[disabled]{opacity:.32;cursor:default;letter-spacing:.3em}
     if (!text) return;
     goBtn.disabled = true;
     renderBtn.disabled = true;
+    deckBtn.disabled = true;
     say("正在读这段文字…");
     outEl.innerHTML = "";
     try {
       const data = await post("/translate", { text, style: chosen || styleEl.value.trim() });
       current = data;
+      currentText = text;
       renderResult(data);
+      deckBtn.disabled = false;
       say("");
     } catch (error) {
       outEl.innerHTML = `<div class="block"><p class="errors">${esc(error.message)}</p></div>`;
@@ -302,6 +348,8 @@ button.go[disabled]{opacity:.32;cursor:default;letter-spacing:.3em}
     say("正在显影，可以慢一点…");
     try {
       const data = await post("/render", { prompt: current.prompt, id: current.id });
+      current.imageUrl = data.url;
+      current.model = data.model;
       const block = $("figureBlock");
       $("figure").src = data.url;
       block.hidden = false;
@@ -312,6 +360,48 @@ button.go[disabled]{opacity:.32;cursor:default;letter-spacing:.3em}
       say(error.message);
     } finally {
       renderBtn.disabled = false;
+    }
+  });
+
+  deckBtn.addEventListener("click", async () => {
+    if (!current) return;
+    deckBtn.disabled = true;
+    say("正在排成 PPT…");
+    try {
+      const response = await fetch(API + "/deck", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: textEl.value.trim() || currentText,
+          title: (current.title || "").trim(),
+          palette: current.palette,
+          visual_tone: current.visual_tone,
+          note: current.note,
+          imageUrl: current.imageUrl || "",
+          imageModel: current.model || "",
+        }),
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || "PPT 没排出来，再试一次。");
+      }
+      const blob = await response.blob();
+      const disposition = response.headers.get("Content-Disposition") || "";
+      const match = disposition.match(/filename="?([^";]+)"?/);
+      const filename = match ? decodeURIComponent(match[1]) : "意象观测站.pptx";
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+      say("");
+    } catch (error) {
+      say(error.message);
+    } finally {
+      deckBtn.disabled = false;
     }
   });
 
