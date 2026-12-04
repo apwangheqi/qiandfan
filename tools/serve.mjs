@@ -629,6 +629,108 @@ function clientAddress(req) {
   return chain.length > 0 ? chain[chain.length - 1] : req.socket.remoteAddress || "unknown";
 }
 
+// ---------------------------------------------------------------------------
+// 应用层防火墙：只挡明显的扫描器、畸形请求和高频访问，不误伤正常浏览器
+// 与同源页面请求。healthz 放行，供平台探活。
+// ---------------------------------------------------------------------------
+
+const WAF_WINDOW_MS = 60_000;
+const WAF_MAX_REQUESTS = 120;
+const WAF_MAX_BODY_BYTES = 50 * 1024 * 1024;
+const wafHits = new Map(); // ip -> 最近请求时间戳数组
+
+const WAF_SCANNER_UA =
+  /sqlmap|nikto|nmap|masscan|zgrab|wpscan|dirbuster|gobuster|ffuf|feroxbuster|wfuzz|hydra|metasploit|nessus|openvas|arachni|netsparker|acunetix|xspider|nessus/i;
+
+const WAF_BLOCKED_PATHS = [
+  /^\/wp-/i,
+  /xmlrpc\.php/i,
+  /phpmyadmin/i,
+  /\/adminer/i,
+  /\/\.aws\//i,
+  /\/\.env/i,
+  /\/\.git/i,
+  /actuator/i,
+  /druid/i,
+  /jenkins/i,
+  /grafana/i,
+  /solr/i,
+  /struts/i,
+  /spring-boot/i,
+  /\/cgi-bin/i,
+  /\/owa\//i,
+  /composer\.json/i,
+  /\/node_modules\//i,
+  /\/tools\//i,
+  /\.sql$/i,
+  /\.mjs$/i,
+  /\/vendor\//i,
+  /\/backup/i,
+  /\/dump/i,
+  /shell\.php/i,
+];
+
+function wafRateLimited(ip) {
+  const now = Date.now();
+  const hits = (wafHits.get(ip) || []).filter((time) => now - time < WAF_WINDOW_MS);
+  hits.push(now);
+  wafHits.set(ip, hits);
+
+  // 内存兜底：条目过多时清掉已过期的空桶。
+  if (wafHits.size > 20_000) {
+    for (const [key, value] of wafHits) {
+      if (!value.length) wafHits.delete(key);
+    }
+  }
+  return hits.length > WAF_MAX_REQUESTS;
+}
+
+// 返回 true 表示已拦截并写好响应，调用方应直接结束请求。
+function applyWaf(req, res, url, method) {
+  const pathname = url.pathname;
+
+  if (pathname === "/healthz") return false;
+
+  if (!["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].includes(method)) {
+    send(res, 405, "text/plain; charset=utf-8", "Method Not Allowed", method);
+    return true;
+  }
+
+  if (req.url && req.url.includes("%00")) {
+    send(res, 400, "text/plain; charset=utf-8", "Bad Request", method);
+    return true;
+  }
+
+  if (pathname.length > 2048) {
+    send(res, 414, "text/plain; charset=utf-8", "URI Too Long", method);
+    return true;
+  }
+
+  const contentLength = Number(req.headers["content-length"] || 0);
+  if (Number.isFinite(contentLength) && contentLength > WAF_MAX_BODY_BYTES) {
+    send(res, 413, "text/plain; charset=utf-8", "Payload Too Large", method);
+    return true;
+  }
+
+  const userAgent = String(req.headers["user-agent"] || "");
+  if (WAF_SCANNER_UA.test(userAgent)) {
+    send(res, 403, "text/plain; charset=utf-8", "Forbidden", method);
+    return true;
+  }
+
+  if (WAF_BLOCKED_PATHS.some((pattern) => pattern.test(pathname))) {
+    send(res, 404, "text/plain; charset=utf-8", "Not Found", method);
+    return true;
+  }
+
+  if (wafRateLimited(clientAddress(req))) {
+    sendJson(res, 429, { ok: false, error: "请求过于频繁，稍后再试。" }, method);
+    return true;
+  }
+
+  return false;
+}
+
 function entryExceeds(key, max) {
   const entry = loginAttempts.get(key);
   if (!entry) return false;
@@ -2378,6 +2480,9 @@ async function handleRequest(req, res) {
     const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
     const pathname = url.pathname;
     const method = req.method || "GET";
+
+    if (applyWaf(req, res, url, method)) return;
+
     const account = await readSession(req);
 
     // 写操作同源校验：带 Origin 的跨站请求一律拒绝（无 Origin 的 curl 等放行）。
