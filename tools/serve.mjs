@@ -409,13 +409,30 @@ const MIME = {
   ".woff2": "font/woff2",
 };
 
+// 全站默认安全头：防嵌套、禁嗅探、收窄 referrer、限 CSP。
+const SECURITY_HEADERS = {
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "no-referrer",
+  "Content-Security-Policy": [
+    "default-src 'self'",
+    "img-src 'self' data: blob: https://*.volces.com",
+    "style-src 'self' 'unsafe-inline'",
+    "script-src 'self' 'unsafe-inline'",
+    "connect-src 'self'",
+    "frame-ancestors 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+  ].join("; "),
+};
+
 function send(res, status, type, body, method = "GET") {
   const buffer = Buffer.from(body, "utf8");
   res.writeHead(status, {
+    ...SECURITY_HEADERS,
     "Content-Type": type,
     "Content-Length": buffer.length,
     "Cache-Control": "no-store",
-    "X-Content-Type-Options": "nosniff",
   });
   if (method === "HEAD") res.end();
   else res.end(buffer);
@@ -427,6 +444,7 @@ function sendJson(res, status, value, method = "GET") {
 
 function redirect(res, location, status = 302, cookie = null) {
   const headers = {
+    ...SECURITY_HEADERS,
     Location: location,
     "Cache-Control": "no-store",
     "Content-Length": "0",
@@ -962,6 +980,21 @@ async function serveFile(req, res, pathname, account) {
     return;
   }
 
+  // 静态下发黑名单：隐藏文件、后端源码、SQL、部署配置、文档一律不对外。
+  // 页面与 assets 正常走，源码只在 Node 进程里 import，绝不经静态通道。
+  const segments = relative.split("/").filter(Boolean);
+  const blockedDir = segments.some((segment, index) => {
+    if (segment.startsWith(".")) return true;                 // .git / .env / 其他隐藏
+    if (index === 0 && segment === "tools") return true;      // 服务端代码目录
+    return false;
+  });
+  const blockedExt = /\.(mjs|sql|ya?ml|md|lock|log|sh|ps1|bat|cmd|env|pem|key|crt)$/i.test(relative);
+  const blockedName = /^(package(-lock)?\.json|render\.ya?ml|gitignore)$/i.test(path.basename(relative));
+  if (blockedDir || blockedExt || blockedName) {
+    send(res, 404, "text/plain; charset=utf-8", "Not found", method);
+    return;
+  }
+
   const appParts = relative.split("/").filter(Boolean);
   if (appParts[0] === "apps" && appParts[1] && !isAdmin(account)) {
     if (!visitorCanUseApps(account)) {
@@ -1005,10 +1038,10 @@ async function serveFile(req, res, pathname, account) {
   const type = MIME[path.extname(filePath).toLowerCase()] || "application/octet-stream";
   const isLoginPage = path.basename(filePath) === "login.html";
   const headers = {
+    ...SECURITY_HEADERS,
     "Content-Type": type,
     "Content-Length": info.size,
     "Cache-Control": "no-store",
-    "X-Content-Type-Options": "nosniff",
   };
 
   if (isLoginPage) {
