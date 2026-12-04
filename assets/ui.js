@@ -67,6 +67,13 @@ export async function initAuthBadge() {
       document.querySelectorAll("[data-owner-only]").forEach((element) => {
         element.hidden = false;
       });
+      document.querySelectorAll('a[href*="workshop"], a[href*="admin"]').forEach((element) => {
+        element.hidden = false;
+      });
+    } else {
+      document.querySelectorAll('a[href*="workshop"], a[href*="admin"]').forEach((element) => {
+        element.hidden = true;
+      });
     }
 
     const makeLink = () => {
