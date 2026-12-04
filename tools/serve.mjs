@@ -283,6 +283,13 @@ CREATE TABLE IF NOT EXISTS site_settings (
   visitor_level TEXT NOT NULL DEFAULT 'tools',
   updated_at TIMESTAMPTZ DEFAULT now()
 );
+
+CREATE TABLE IF NOT EXISTS auth_throttle (
+  bucket TEXT PRIMARY KEY,
+  fails INTEGER NOT NULL DEFAULT 0,
+  reset_at TIMESTAMPTZ NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 `;
 
 async function ensureSchema() {
@@ -625,6 +632,53 @@ function recordFailure(key) {
   entry.count += 1;
 }
 
+// 限流落库：进程重启不归零，且同时按 IP 与账号两个维度计数（分散 IP 撞同一账号也拦得住）。
+// 数据库出问题时一律放行，绝不因为限流器故障把正常登录挡在门外。
+async function throttleBlocked(buckets) {
+  if (!buckets.length) return false;
+  if (buckets.some((bucket) => isRateLimited(bucket))) return true;
+  try {
+    const result = await pool.query(
+      `SELECT bucket FROM auth_throttle
+        WHERE bucket = ANY($1::text[]) AND fails >= $2 AND reset_at > now()`,
+      [buckets, RATE_MAX_FAILURES]
+    );
+    return result.rowCount > 0;
+  } catch (error) {
+    console.error("  [PostgreSQL] 读取限流状态失败：", error.message);
+    return false;
+  }
+}
+
+async function bumpThrottle(buckets) {
+  if (!buckets.length) return;
+  try {
+    await pool.query(
+      `INSERT INTO auth_throttle (bucket, fails, reset_at, updated_at)
+       VALUES ($1, 1, now() + ($2 || ' milliseconds')::interval, now())
+       ON CONFLICT (bucket) DO UPDATE
+          SET fails = CASE WHEN auth_throttle.reset_at <= now() THEN 1 ELSE auth_throttle.fails + 1 END,
+              reset_at = CASE WHEN auth_throttle.reset_at <= now()
+                              THEN now() + ($2 || ' milliseconds')::interval
+                              ELSE auth_throttle.reset_at END,
+              updated_at = now()`,
+      [buckets[0], String(RATE_WINDOW_MS)]
+    );
+    if (buckets.length > 1) await bumpThrottle(buckets.slice(1));
+  } catch (error) {
+    console.error("  [PostgreSQL] 写入限流记录失败：", error.message);
+  }
+}
+
+async function clearThrottle(buckets) {
+  for (const bucket of buckets) loginAttempts.delete(bucket);
+  try {
+    await pool.query(`DELETE FROM auth_throttle WHERE bucket = ANY($1::text[])`, [buckets]);
+  } catch (error) {
+    console.error("  [PostgreSQL] 清除限流记录失败：", error.message);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Sessions
 // ---------------------------------------------------------------------------
@@ -751,7 +805,8 @@ async function handleLogin(req, res, account) {
   }
 
   const ip = clientAddress(req);
-  if (isRateLimited(ip)) {
+  const buckets = [`ip:${ip}`];
+  if (await throttleBlocked(buckets)) {
     redirect(res, "/login?error=slow", 303);
     return;
   }
@@ -767,9 +822,16 @@ async function handleLogin(req, res, account) {
   const form = new URLSearchParams(body);
   const username = normalizeUsername(form.get("username"));
   const password = form.get("password") || "";
+  if (username) buckets.push(`user:${username}`);
+
+  if (await throttleBlocked(buckets)) {
+    redirect(res, "/login?error=slow", 303);
+    return;
+  }
 
   if (!validUsername(username) || !validPassword(password)) {
-    recordFailure(ip);
+    recordFailure(`ip:${ip}`);
+    await bumpThrottle(buckets);
     redirect(res, "/login?error=1", 303);
     return;
   }
@@ -784,12 +846,13 @@ async function handleLogin(req, res, account) {
   }
 
   if (!authenticated) {
-    recordFailure(ip);
+    recordFailure(`ip:${ip}`);
+    await bumpThrottle(buckets);
     redirect(res, "/login?error=1", 303);
     return;
   }
 
-  loginAttempts.delete(ip);
+  await clearThrottle(buckets);
   const token = createSessionToken(authenticated);
   redirect(res, "/dashboard", 303, sessionCookie(req, token, Math.floor(SESSION_TTL_MS / 1000)));
 }
@@ -800,6 +863,11 @@ async function handleLogin(req, res, account) {
 
 async function handleAdminUsers(req, res, account) {
   if (!requireAdmin(req, res, account)) return;
+
+  // 账号的创建、改档、删除只由 qi / fan 掌握：临时 admin 能看列表，不能造人。
+  if (req.method !== "GET" && req.method !== "HEAD") {
+    if (!requireRoot(req, res, account)) return;
+  }
 
   if (req.method === "GET" || req.method === "HEAD") {
     try {
@@ -1409,6 +1477,11 @@ async function handlePrivateUnlock(req, res, account) {
 }
 
 async function handlePrivateStatus(req, res, account) {
+  // 未登录直接回 404：连「私密抽屉是否已设置密码」都不外泄。
+  if (!account) {
+    sendJson(res, 404, { ok: false, error: "Not found" }, req.method);
+    return;
+  }
   sendJson(
     res,
     200,
@@ -2217,6 +2290,23 @@ async function handleRequest(req, res) {
     const pathname = url.pathname;
     const method = req.method || "GET";
     const account = await readSession(req);
+
+    // 写操作同源校验：带 Origin 的跨站请求一律拒绝（无 Origin 的 curl 等放行）。
+    if (!["GET", "HEAD", "OPTIONS"].includes(method)) {
+      const origin = req.headers.origin;
+      if (origin) {
+        let originHost = "";
+        try {
+          originHost = new URL(origin).host;
+        } catch (error) {
+          originHost = "invalid";
+        }
+        if (originHost !== (req.headers.host || "")) {
+          sendJson(res, 403, { ok: false, error: "跨站请求被拒绝。" }, method);
+          return;
+        }
+      }
+    }
 
     if (pathname === "/login" && method === "POST") {
       await handleLogin(req, res, account);
