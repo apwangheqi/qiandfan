@@ -181,6 +181,40 @@ CREATE TABLE IF NOT EXISTS coldwar_letters (
 );
 
 CREATE INDEX IF NOT EXISTS coldwar_letters_session_idx ON coldwar_letters (session_id, id);
+
+CREATE TABLE IF NOT EXISTS warm_vows (
+  id SERIAL PRIMARY KEY,
+  body TEXT NOT NULL,
+  created_by TEXT NOT NULL,
+  confirmed_by TEXT,
+  confirmed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS warm_fragments (
+  id SERIAL PRIMARY KEY,
+  kind TEXT NOT NULL DEFAULT 'text',
+  title TEXT,
+  body TEXT,
+  happened_at DATE,
+  created_by TEXT NOT NULL,
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS warm_letters (
+  id SERIAL PRIMARY KEY,
+  kind TEXT NOT NULL DEFAULT 'daily',
+  sender TEXT NOT NULL,
+  body TEXT NOT NULL,
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS warm_state (
+  id BOOLEAN PRIMARY KEY DEFAULT true,
+  farewell_at TIMESTAMPTZ,
+  frozen_at TIMESTAMPTZ,
+  frozen_by TEXT
+);
 `;
 
 async function ensureSchema() {
@@ -919,10 +953,7 @@ async function findActiveSession() {
 }
 
 async function handleColdwar(req, res, account) {
-  if (!account) {
-    sendJson(res, 401, { ok: false, error: "请先登录。" }, req.method);
-    return;
-  }
+  if (!guardPrivate(req, res, account)) return;
 
   const me = account.username;
 
@@ -1015,6 +1046,388 @@ async function handleColdwar(req, res, account) {
 }
 
 // ---------------------------------------------------------------------------
+// 私密小程序的二级密码
+// ---------------------------------------------------------------------------
+
+const PRIVATE_COOKIE = "yiyu_private";
+const PRIVATE_TTL_MS = 12 * 60 * 60 * 1000;
+const PRIVATE_PASSWORD = String(process.env.PRIVATE_APP_PASSWORD || "").trim();
+const PRIVATE_MAX_FAILURES = 5;
+const PRIVATE_LOCK_MS = 10 * 60 * 1000;
+const privateFails = new Map();
+
+function privateKey(req, account) {
+  const forwarded = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim();
+  const ip = forwarded || (req.socket && req.socket.remoteAddress) || "?";
+  return `${ip}:${account ? account.username : "anon"}`;
+}
+
+function privateLocked(key) {
+  const entry = privateFails.get(key);
+  if (!entry) return 0;
+  if (entry.resetAt <= Date.now()) {
+    privateFails.delete(key);
+    return 0;
+  }
+  return entry.count >= PRIVATE_MAX_FAILURES ? entry.resetAt - Date.now() : 0;
+}
+
+function privateFail(key) {
+  const now = Date.now();
+  const entry = privateFails.get(key);
+  if (!entry || entry.resetAt <= now) {
+    privateFails.set(key, { count: 1, resetAt: now + PRIVATE_LOCK_MS });
+    return;
+  }
+  entry.count += 1;
+}
+
+function signPrivate(data) {
+  return crypto.createHmac("sha256", `${SESSION_SECRET}:private-app`).update(data).digest("base64url");
+}
+
+function createPrivateToken(account) {
+  const payload = { u: account.username, exp: Date.now() + PRIVATE_TTL_MS };
+  const data = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  return `${data}.${signPrivate(data)}`;
+}
+
+function readPrivate(req) {
+  const token = parseCookies(req.headers.cookie)[PRIVATE_COOKIE];
+  if (!token) return null;
+
+  const dot = token.lastIndexOf(".");
+  if (dot <= 0) return null;
+
+  const data = token.slice(0, dot);
+  const supplied = Buffer.from(token.slice(dot + 1));
+  const expected = Buffer.from(signPrivate(data));
+  if (supplied.length !== expected.length || !crypto.timingSafeEqual(supplied, expected)) return null;
+
+  let payload;
+  try {
+    payload = JSON.parse(Buffer.from(data, "base64url").toString("utf8"));
+  } catch (error) {
+    return null;
+  }
+
+  if (!payload || typeof payload.u !== "string" || !Number.isFinite(payload.exp) || payload.exp < Date.now()) {
+    return null;
+  }
+  return payload.u;
+}
+
+function privateCookie(req, token, maxAgeSeconds) {
+  const forwarded = String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim();
+  const secure = process.env.SITE_SECURE_COOKIE === "1" || IS_RENDER || forwarded === "https";
+  return `${PRIVATE_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}${
+    secure ? "; Secure" : ""
+  }`;
+}
+
+function privateUnlocked(req, account) {
+  return Boolean(account && readPrivate(req) === account.username);
+}
+
+// 返回 true 表示可以直接往下跑
+function guardPrivate(req, res, account) {
+  if (!account) {
+    sendJson(res, 401, { ok: false, nearLogin: true, error: "请先登录。" }, req.method);
+    return false;
+  }
+  if (!PRIVATE_PASSWORD) {
+    sendJson(res, 503, { ok: false, error: "还没设置私密密码，去 Render 后台填 PRIVATE_APP_PASSWORD。" }, req.method);
+    return false;
+  }
+  if (!privateUnlocked(req, account)) {
+    sendJson(res, 401, { ok: false, needPassword: true, error: "这个抽屉锁着，需要私密密码。" }, req.method);
+    return false;
+  }
+  return true;
+}
+
+async function handlePrivateUnlock(req, res, account) {
+  if (req.method !== "POST") {
+    res.writeHead(405, { Allow: "POST", "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Method not allowed");
+    return;
+  }
+  if (!account) {
+    sendJson(res, 401, { ok: false, error: "请先登录。" }, req.method);
+    return;
+  }
+  if (!PRIVATE_PASSWORD) {
+    sendJson(res, 503, { ok: false, error: "还没设置私密密码。" }, req.method);
+    return;
+  }
+
+  const key = privateKey(req, account);
+  const waitMs = privateLocked(key);
+  if (waitMs > 0) {
+    sendJson(res, 429, { ok: false, error: `试太多次了，${Math.ceil(waitMs / 60000)} 分钟后再来。` }, req.method);
+    return;
+  }
+
+  let body;
+  try {
+    body = await readJson(req);
+  } catch (error) {
+    sendJson(res, error.status || 400, { ok: false, error: error.message }, req.method);
+    return;
+  }
+
+  const input = Buffer.from(String(body.password || ""), "utf8");
+  const expected = Buffer.from(PRIVATE_PASSWORD, "utf8");
+  const ok =
+    input.length === expected.length && crypto.timingSafeEqual(input, expected);
+
+  if (!ok) {
+    privateFail(key);
+    const left = Math.max(0, PRIVATE_MAX_FAILURES - (privateFails.get(key).count || 0));
+    sendJson(res, 403, { ok: false, error: left > 0 ? `密码不对，还能试 ${left} 次。` : "密码不对，先冷却 10 分钟。" }, req.method);
+    return;
+  }
+
+  privateFails.delete(key);
+  res.writeHead(200, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+    "Set-Cookie": privateCookie(req, createPrivateToken(account), Math.floor(PRIVATE_TTL_MS / 1000)),
+  });
+  res.end(req.method === "HEAD" ? undefined : JSON.stringify({ ok: true, unlocked: true }));
+}
+
+async function handlePrivateStatus(req, res, account) {
+  sendJson(
+    res,
+    200,
+    {
+      ok: true,
+      configured: Boolean(PRIVATE_PASSWORD),
+      unlocked: privateUnlocked(req, account),
+    },
+    req.method
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 余温信箱
+// ---------------------------------------------------------------------------
+
+const WARM_TEXT_MAX = 2000;
+const WARM_TITLE_MAX = 60;
+
+async function warmStateRow() {
+  await pool.query(
+    `INSERT INTO warm_state (id) VALUES (true) ON CONFLICT (id) DO NOTHING`
+  );
+  const result = await pool.query(`SELECT farewell_at, frozen_at, frozen_by FROM warm_state WHERE id = true`);
+  return result.rows[0] || { farewell_at: null, frozen_at: null, frozen_by: null };
+}
+
+async function warmSnapshot(me) {
+  const stateRow = await warmStateRow();
+  const farewellAt = stateRow.farewell_at || null;
+  const frozenAt = stateRow.frozen_at || null;
+
+  const vows = await pool.query(
+    `SELECT id, body, created_by, confirmed_by, confirmed_at, created_at
+       FROM warm_vows ORDER BY id DESC LIMIT 100`
+  );
+  const fragments = await pool.query(
+    `SELECT id, kind, title, body, happened_at, created_by, created_at
+       FROM warm_fragments ORDER BY COALESCE(happened_at, created_at::date) DESC, id DESC LIMIT 200`
+  );
+  const daily = await pool.query(
+    `SELECT id, sender, body, created_at FROM warm_letters
+      WHERE kind = 'daily' ORDER BY id DESC LIMIT 200`
+  );
+  const farewellRows = await pool.query(
+    `SELECT id, sender, body, created_at FROM warm_letters
+      WHERE kind = 'farewell' ORDER BY id ASC LIMIT 200`
+  );
+
+  return {
+    ok: true,
+    me,
+    frozen: Boolean(frozenAt),
+    frozenBy: stateRow.frozen_by || null,
+    frozenAt,
+    farewellOpen: Boolean(farewellAt),
+    farewellAt,
+    farewellCount: farewellRows.rows.length,
+    vows: vows.rows.map((row) => ({
+      id: row.id,
+      body: row.body,
+      createdBy: row.created_by,
+      confirmedBy: row.confirmed_by,
+      confirmedAt: row.confirmed_at,
+      createdAt: row.created_at,
+    })),
+    fragments: fragments.rows.map((row) => ({
+      id: row.id,
+      kind: row.kind,
+      title: row.title,
+      body: row.body,
+      happenedAt: row.happened_at,
+      createdBy: row.created_by,
+      createdAt: row.created_at,
+    })),
+    dailyLetters: daily.rows.map((row) => ({
+      id: row.id,
+      sender: row.sender,
+      body: row.body,
+      createdAt: row.created_at,
+    })),
+    farewellLetters: farewellAt
+      ? farewellRows.rows.map((row) => ({ id: row.id, sender: row.sender, body: row.body, createdAt: row.created_at }))
+      : [],
+  };
+}
+
+async function handleWarm(req, res, account) {
+  if (!guardPrivate(req, res, account)) return;
+
+  const me = account.username;
+
+  if (req.method === "GET" || req.method === "HEAD") {
+    try {
+      sendJson(res, 200, await warmSnapshot(me), req.method);
+    } catch (error) {
+      console.error("  [PostgreSQL] 读取余温信箱失败：", error.message);
+      sendJson(res, 500, { ok: false, error: "数据库暂时读不到。" }, req.method);
+    }
+    return;
+  }
+
+  if (req.method !== "POST") {
+    res.writeHead(405, { Allow: "GET, POST, HEAD", "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Method not allowed");
+    return;
+  }
+
+  let body;
+  try {
+    body = await readJson(req);
+  } catch (error) {
+    sendJson(res, error.status || 400, { ok: false, error: error.message }, req.method);
+    return;
+  }
+
+  const action = String(body.action || "").trim();
+
+  try {
+    const stateRow = await warmStateRow();
+
+    if (action === "freeze" || action === "unfreeze") {
+      if (action === "freeze") {
+        await pool.query(`UPDATE warm_state SET frozen_at = now(), frozen_by = $1 WHERE id = true`, [me]);
+      } else {
+        await pool.query(`UPDATE warm_state SET frozen_at = NULL, frozen_by = NULL WHERE id = true`);
+      }
+      sendJson(res, 200, await warmSnapshot(me), req.method);
+      return;
+    }
+
+    if (stateRow.frozen_at) {
+      sendJson(res, 409, { ok: false, error: "信箱被冻结了，先解除冻结再写。" }, req.method);
+      return;
+    }
+
+    if (action === "add_vow") {
+      const text = String(body.body || "").trim();
+      if (!text) {
+        sendJson(res, 400, { ok: false, error: "约定不能是空的。" }, req.method);
+        return;
+      }
+      if (text.length > WARM_TEXT_MAX) {
+        sendJson(res, 400, { ok: false, error: `一条约定最多 ${WARM_TEXT_MAX} 个字。` }, req.method);
+        return;
+      }
+      await pool.query(`INSERT INTO warm_vows (body, created_by) VALUES ($1, $2)`, [text, me]);
+      sendJson(res, 200, await warmSnapshot(me), req.method);
+      return;
+    }
+
+    if (action === "confirm_vow") {
+      const id = Number(body.id);
+      if (!Number.isSafeInteger(id)) {
+        sendJson(res, 400, { ok: false, error: "找不到这一条。" }, req.method);
+        return;
+      }
+      const row = await pool.query(`SELECT created_by, confirmed_by FROM warm_vows WHERE id = $1`, [id]);
+      const vow = row.rows[0];
+      if (!vow) {
+        sendJson(res, 404, { ok: false, error: "这条约定已经不在了。" }, req.method);
+        return;
+      }
+      if (vow.created_by === me) {
+        sendJson(res, 409, { ok: false, error: "自己写的约定，得对方来确认。" }, req.method);
+        return;
+      }
+      await pool.query(`UPDATE warm_vows SET confirmed_by = $1, confirmed_at = now() WHERE id = $2`, [me, id]);
+      sendJson(res, 200, await warmSnapshot(me), req.method);
+      return;
+    }
+
+    if (action === "add_fragment") {
+      const title = String(body.title || "").trim().slice(0, WARM_TITLE_MAX);
+      const text = String(body.body || "").trim();
+      if (!text && !title) {
+        sendJson(res, 400, { ok: false, error: "总得留一点什么。" }, req.method);
+        return;
+      }
+      if (text.length > WARM_TEXT_MAX) {
+        sendJson(res, 400, { ok: false, error: `一段碎片最多 ${WARM_TEXT_MAX} 个字。` }, req.method);
+        return;
+      }
+      const happened = /^\d{4}-\d{2}-\d{2}$/.test(String(body.happenedAt || "")) ? String(body.happenedAt) : null;
+      await pool.query(
+        `INSERT INTO warm_fragments (kind, title, body, happened_at, created_by) VALUES ($1, $2, $3, $4, $5)`,
+        [String(body.kind || "text"), title || null, text || null, happened, me]
+      );
+      sendJson(res, 200, await warmSnapshot(me), req.method);
+      return;
+    }
+
+    if (action === "add_letter") {
+      const kind = String(body.kind || "daily");
+      if (kind !== "daily" && kind !== "farewell") {
+        sendJson(res, 400, { ok: false, error: "不认识这种信。" }, req.method);
+        return;
+      }
+      const text = String(body.body || "").trim();
+      if (!text) {
+        sendJson(res, 400, { ok: false, error: "还没有写字。" }, req.method);
+        return;
+      }
+      if (text.length > WARM_TEXT_MAX) {
+        sendJson(res, 400, { ok: false, error: `一封信最多 ${WARM_TEXT_MAX} 个字。` }, req.method);
+        return;
+      }
+      await pool.query(`INSERT INTO warm_letters (kind, sender, body) VALUES ($1, $2, $3)`, [kind, me, text]);
+      sendJson(res, 200, await warmSnapshot(me), req.method);
+      return;
+    }
+
+    if (action === "open_farewell" || action === "close_farewell") {
+      if (action === "open_farewell") {
+        await pool.query(`UPDATE warm_state SET farewell_at = COALESCE(farewell_at, now()) WHERE id = true`);
+      } else {
+        await pool.query(`UPDATE warm_state SET farewell_at = NULL WHERE id = true`);
+      }
+      sendJson(res, 200, await warmSnapshot(me), req.method);
+      return;
+    }
+
+    sendJson(res, 400, { ok: false, error: "不认识这个动作。" }, req.method);
+  } catch (error) {
+    console.error("  [PostgreSQL] 余温信箱写入失败：", error.message);
+    sendJson(res, 500, { ok: false, error: "数据库暂时写不进去。" }, req.method);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Router
 // ---------------------------------------------------------------------------
 
@@ -1037,6 +1450,21 @@ async function handleRequest(req, res) {
 
     if (pathname === "/api/coldwar") {
       await handleColdwar(req, res, account);
+      return;
+    }
+
+    if (pathname === "/api/warm") {
+      await handleWarm(req, res, account);
+      return;
+    }
+
+    if (pathname === "/api/private/unlock") {
+      await handlePrivateUnlock(req, res, account);
+      return;
+    }
+
+    if (pathname === "/api/private/status") {
+      await handlePrivateStatus(req, res, account);
       return;
     }
 
