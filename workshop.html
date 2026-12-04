@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>AI 工坊 · 把想法放进一隅</title>
-  <meta name="description" content="不会写代码也没关系。用这份提示词让 AI 帮你做一个单页小程序，三步放进一隅。">
+  <title>一隅管家 · 把想法放进温柔里</title>
+  <meta name="description" content="一隅的私人管家：可以日常聊天，也可以记录想放进站点的小东西。仅 qi 与 fan 可见。">
   <meta name="theme-color" content="#f7f3eb">
   <link rel="icon" href="./assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./assets/site.css">
@@ -39,7 +39,7 @@
       <div class="nav-right">
         <nav class="nav-links" aria-label="主导航">
           <a href="./index.html#apps">小程序</a>
-          <a href="workshop.html" class="is-current">工坊</a>
+          <a href="workshop.html" class="is-current">管家</a>
           <a href="./index.html#about">关于</a>
         </nav>
         <button class="icon-button theme-toggle" type="button" aria-label="切换深色模式" title="切换深色模式">
@@ -51,215 +51,76 @@
   </header>
 
   <main id="main">
-    <section class="page-hero">
+    <section class="page-hero butler-hero">
       <div class="container">
-        <p class="kicker">The Workshop / AI 工坊</p>
-        <h1>把想法说出来，<br><em>剩下的交给 AI。</em></h1>
+        <p class="kicker">The Butler · 一隅管家</p>
+        <h1>把忙碌留在门外，<br>留一处<em>看得见的温柔。</em></h1>
         <p class="lede">
-          你不需要先学会写代码。把「想要一个小东西」的念头讲清楚，让 AI 写成一张网页，
-          再放进 <strong>apps/</strong> 文件夹——它就会出现在首页。
-          这份提示词已经把尺寸、配色、存档方式和边界情况都交代好了，复制就能用。
+          qi 说，想让 fan 在忙碌的现实生活中，拥有一隅看得见的温柔。
+          这里可以慢慢聊天，也可以把想放进站点的小东西说给管家听。
         </p>
         <div class="page-meta">
-          <span class="meta-pill"><span class="dot"></span> 3 步上架</span>
-          <span class="meta-pill">无需构建工具</span>
-          <span class="meta-pill">单个 HTML 文件</span>
-          <span class="meta-pill">数据留在本地</span>
+          <span class="meta-pill"><span class="dot"></span> 仅 qi / fan 可见</span>
+          <span class="meta-pill">日常聊天</span>
+          <span class="meta-pill">记录想法</span>
+          <span class="meta-pill">先做只读建议</span>
         </div>
       </div>
     </section>
 
     <section class="workshop">
       <div class="container workshop-grid">
-        <div class="steps">
-          <article class="step" data-reveal>
-            <div class="step-head">
-              <span class="step-num">STEP 01</span>
+        <div class="steps butler-panel">
+          <div class="butler-chat" data-reveal>
+            <div class="butler-head">
+              <div class="butler-avatar" aria-hidden="true">✦</div>
               <div>
-                <h2>先想清楚一件小事</h2>
-                <p>
-                  不用想一个「产品」，只想一个具体的瞬间：你什么时候会需要它？它只需要做好哪一件事？
-                  比如「每次站起来接水时，帮我记一下今天第几杯」。
-                </p>
+                <h2>一隅管家</h2>
+                <span id="butlerStatus">正在等候接入…</span>
               </div>
             </div>
-            <div class="step-body">
-              <div class="prompt-builder" id="promptBuilder">
-                <h2>生成你的专属提示词</h2>
-                <p class="builder-desc">
-                  填三行字，下面的提示词会实时更新。把它整段复制给任何你常用的 AI 就行。
-                </p>
-                <div class="field-row">
-                  <div class="field">
-                    <label for="ideaName">小程序名字</label>
-                    <input id="ideaName" type="text" maxlength="16" value="喝水提醒" autocomplete="off">
-                  </div>
-                  <div class="field">
-                    <label for="ideaSlug">文件夹英文名</label>
-                    <input id="ideaSlug" type="text" maxlength="32" value="water" autocomplete="off" spellcheck="false">
-                  </div>
-                </div>
-                <div class="field">
-                  <label for="ideaWhat">它要解决什么小事？</label>
-                  <textarea id="ideaWhat" maxlength="220" rows="3">记录今天喝了几杯水，每完成一杯就点亮一个水滴；隔一段时间轻轻提醒我该喝水了，但不要打断我正在做的事。</textarea>
-                </div>
-                <div class="builder-actions">
-                  <button class="btn btn-primary btn-sm" type="button" id="copyPrompt">复制提示词 <span class="arrow" aria-hidden="true">→</span></button>
-                  <button class="btn btn-ghost btn-sm" type="button" id="resetPrompt">恢复示例</button>
-                </div>
-                <p class="builder-note">提示词里已经包含：视觉规范、移动端适配、localStorage 存档、输出格式。</p>
-                <div class="code-card" style="margin-top:18px">
-                  <div class="code-bar">
-                    <span>PROMPT / 直接发给 AI</span>
-                    <button class="copy-btn" type="button" id="copyPromptSmall" data-copy-target="promptOutput">复制</button>
-                  </div>
-                  <pre style="max-height:300px;overflow:auto"><code id="promptOutput"></code></pre>
-                </div>
-              </div>
-            </div>
-          </article>
 
-          <article class="step" data-reveal>
-            <div class="step-head">
-              <span class="step-num">STEP 02</span>
-              <div>
-                <h2>让 AI 写成一张网页</h2>
-                <p>
-                  AI 会给你一个 <span class="inline-code">index.html</span> 和一份
-                  <span class="inline-code">app.json</span>。把它俩放进同一个文件夹，
-                  文件夹名就用刚才填的英文名。
-                </p>
-              </div>
-            </div>
-            <div class="step-body">
-              <p style="margin-top:0">
-                如果 AI 想引用外部图片或字体，直接告诉它「全部内联，不许联网」。
-                这样断网也能打开，网站搬家时也不会掉图。
-              </p>
-              <div class="code-card">
-                <div class="code-bar">
-                  <span>apps/water/app.json / 小程序名片</span>
-                  <button class="copy-btn" type="button" data-copy-target="appJsonSample">复制</button>
-                </div>
-                <pre><code id="appJsonSample">{
-  "name": "喝水提醒",
-  "description": "每天八杯水，轻轻提醒你。",
-  "icon": "💧",
-  "tone": "sky",
-  "category": "健康",
-  "tags": ["健康", "提醒"]
-}</code></pre>
-              </div>
-              <p>
-                <span class="inline-code">tone</span> 决定卡片配色，可选
-                <span class="inline-code">clay</span>、
-                <span class="inline-code">sage</span>、
-                <span class="inline-code">butter</span>、
-                <span class="inline-code">sky</span>。
-                名字和前三个字段会直接显示在首页卡片上。
-              </p>
-            </div>
-          </article>
+            <div class="chat-list" id="chatMessages" aria-live="polite"></div>
 
-          <article class="step" data-reveal>
-            <div class="step-head">
-              <span class="step-num">STEP 03</span>
-              <div>
-                <h2>放进抽屉，刷新页面</h2>
-                <p>
-                  把整个文件夹拖进 <span class="inline-code">apps/</span>。
-                  本地预览服务会自动重新扫描，刷新首页就能看到新卡片。
-                </p>
-              </div>
+            <div class="chat-suggest" id="chatSuggest" aria-label="快捷想法">
+              <button class="chip" type="button">最近想做什么小工具？</button>
+              <button class="chip" type="button">帮我整理一个小程序想法</button>
+              <button class="chip" type="button">今天有点累，陪我缓一缓</button>
             </div>
-            <div class="step-body">
-              <div class="tree"><span class="c">yiyu/</span>
-├─ index.html          <span class="c">← 首页，自动读取小程序清单</span>
-├─ app.html            <span class="c">← 小程序运行窗口</span>
-├─ workshop.html       <span class="c">← 你正在看的这一页</span>
-├─ apps/
-│  ├─ apps.json        <span class="c">← 自动扫描生成，不用手改</span>
-│  ├─ pomodoro/
-│  │  ├─ index.html
-│  │  └─ app.json
-│  └─ <span class="y">water/</span>            <span class="c">← 你的新小程序</span>
-│     ├─ <span class="y">index.html</span>
-│     └─ <span class="y">app.json</span>
-├─ template/           <span class="c">← 空白模板，复制一份就能开始</span>
-└─ tools/              <span class="c">← 本地服务器与扫描脚本</span></div>
 
-              <p>也可以在终端里让它自动生成骨架，再往里填内容：</p>
-              <div class="code-card">
-                <div class="code-bar">
-                  <span>TERMINAL / 在 yiyu 目录下</span>
-                  <button class="copy-btn" type="button" data-copy-target="newAppCommand">复制</button>
-                </div>
-                <pre><code id="newAppCommand">node tools/new-app.mjs water "喝水提醒" "每天八杯水，轻轻提醒你。" "💧"</code></pre>
-              </div>
-              <p>
-                想在手机上或发给朋友看，需要把这个文件夹发布到静态托管（GitHub Pages、Vercel、Cloudflare Pages 都行）。
-                发布前记得运行 <span class="inline-code">node tools/build.mjs</span>，它会生成线上需要的
-                <span class="inline-code">apps.json</span>。
-              </p>
-            </div>
-          </article>
-
-          <div class="faq" data-reveal>
-            <details>
-              <summary>我完全不会代码，也能加小程序吗？</summary>
-              <p>能。你只需要会两件事：新建文件夹、把文件放进去。剩下的交给 AI；实在不想碰文件夹，就直接在这个对话里告诉我「加一个小程序，叫某某，能做什么」，我来帮你放。</p>
-            </details>
-            <details>
-              <summary>为什么我放进去后首页没有出现？</summary>
-              <p>先确认文件夹里有 <span class="inline-code">index.html</span> 和 <span class="inline-code">app.json</span>，并且 <span class="inline-code">app.json</span> 是合法 JSON（最后一项后面不能有逗号）。本地服务会自动扫描；如果是纯静态托管，需要重新运行 <span class="inline-code">node tools/build.mjs</span> 再上传。</p>
-            </details>
-            <details>
-              <summary>小程序里的数据存在哪里？</summary>
-              <p>存在浏览器的 localStorage 里，按网站域名隔离，不会上传到任何服务器。换一台设备或清理浏览器数据后，记录不会跟过去。建议每个小程序用 <span class="inline-code">yiyu.名字.</span> 作为 key 前缀，避免互相覆盖。</p>
-            </details>
-            <details>
-              <summary>可以放游戏、工具，或者很奇怪的东西吗？</summary>
-              <p>可以。这里唯一的标准是「你自己想打开它」。不过涉及登录、支付、上传文件的小程序需要后端，纯静态网页做不了，得另外加服务。</p>
-            </details>
-            <details>
-              <summary>这个网站本身怎么发布？</summary>
-              <p>整个 <span class="inline-code">yiyu</span> 文件夹就是完整网站，没有构建依赖。发布到 GitHub Pages 时，先运行一次 <span class="inline-code">node tools/build.mjs</span>，再把整个文件夹上传即可。首页全部用相对路径，放在子目录里也能正常工作。</p>
-            </details>
+            <form class="chat-form" id="chatForm">
+              <textarea id="chatInput" rows="2" placeholder="说点什么，或者留下一个想做的小东西…"></textarea>
+              <button class="btn btn-primary" type="submit">送出</button>
+            </form>
           </div>
         </div>
 
         <aside class="workshop-aside">
           <div class="aside-card dark" data-reveal>
-            <h3>懒得自己动手？</h3>
-            <p>下次直接在这个对话里说一句，我来写、来放、来测。</p>
+            <h3>给 fan 的一句话</h3>
+            <p>qi 说，让 fan 在忙碌的现实生活中，拥有一隅看得见的温柔。</p>
             <p style="margin-top:14px;padding:12px 14px;border:1px solid rgba(242,234,219,.16);border-radius:10px;color:#f2eadb;font-family:var(--font-mono);font-size:11px;line-height:1.8">
-              「给一隅加一个小程序，<br>叫 XXX，能 XXX。」
+              「这里不催进度，也不赶时间。」
             </p>
-            <a class="aside-cta" href="./index.html#apps">先看看现有的 <span aria-hidden="true">↗</span></a>
           </div>
 
           <div class="aside-card" data-reveal>
-            <h3>上架前，检查这 5 件事</h3>
+            <h3>现在可以接住的话</h3>
             <ul class="aside-list">
-              <li><span class="check" aria-hidden="true">✓</span><span>手机上打开不横向滚动</span></li>
-              <li><span class="check" aria-hidden="true">✓</span><span>没有网络也能正常用</span></li>
-              <li><span class="check" aria-hidden="true">✓</span><span>空数据和重复点击不会崩</span></li>
-              <li><span class="check" aria-hidden="true">✓</span><span>刷新后数据还在</span></li>
-              <li><span class="check" aria-hidden="true">✓</span><span>有一个让人想再打开的理由</span></li>
+              <li><span class="check" aria-hidden="true">✓</span><span>日常聊天和情绪记录</span></li>
+              <li><span class="check" aria-hidden="true">✓</span><span>整理小程序想法和使用场景</span></li>
+              <li><span class="check" aria-hidden="true">✓</span><span>梳理工具边界，先给只读建议</span></li>
             </ul>
           </div>
 
           <div class="aside-card" data-reveal>
-            <h3>本地的正确打开方式</h3>
-            <p>在 <span class="inline-code">yiyu</span> 目录里运行：</p>
-            <div class="code-card" style="margin-top:12px">
-              <div class="code-bar">
-                <span>TERMINAL</span>
-                <button class="copy-btn" type="button" data-copy-target="serveCommand">复制</button>
-              </div>
-              <pre><code id="serveCommand">node tools/serve.mjs</code></pre>
-            </div>
-            <p style="margin-top:12px">然后打开终端里打印的地址。直接双击 HTML 会因为浏览器限制读不到清单。</p>
+            <h3>上架时仍然走后台工坊</h3>
+            <p>
+              确定要做成小程序后，把压缩包交给后台上传工坊。根目录需要
+              <span class="inline-code">app.json</span> 和 <span class="inline-code">index.html</span>；
+              上传后由后端代提交，再等待 Render 自动部署。
+            </p>
+            <p style="margin-top:12px">管家暂时不会直接改代码、覆盖文件或触发部署。</p>
           </div>
         </aside>
       </div>
