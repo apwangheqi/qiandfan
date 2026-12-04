@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>冷战ing · 一隅</title>
+<meta name="description" content="冷战期间把话封进信封，和好那天一起打开。">
+<style>
+  :root {
+    --paper: #f7f3eb;
+    --card: #fffdf8;
+    --ink: #23211d;
+    --muted: #786f62;
+    --line: rgba(35, 33, 29, 0.14);
+    --accent: #e85b37;
+    --serif: "Songti SC", "STSong", "Noto Serif SC", "SimSun", Georgia, serif;
+    --sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+    --mono: "SFMono-Regular", "Cascadia Code", Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    min-height: 100vh; margin: 0; padding: 22px 16px 40px;
+    display: flex; justify-content: center;
+    background: var(--paper); color: var(--ink);
+    font-family: var(--sans); -webkit-font-smoothing: antialiased;
+  }
+  .app { width: min(560px, 100%); }
+  .eyebrow {
+    margin: 0 0 8px; color: var(--muted); font-family: var(--mono);
+    font-size: 9px; letter-spacing: .18em; text-transform: uppercase; text-align: center;
+  }
+  h1 {
+    margin: 0; font-family: var(--serif); font-size: clamp(26px, 6vw, 38px);
+    line-height: 1.25; letter-spacing: -.03em; text-align: center;
+  }
+  .sub { margin: 10px auto 0; color: var(--muted); font-size: 12.5px; line-height: 1.8; text-align: center; max-width: 26em; }
+  .card {
+    margin-top: 22px; padding: 22px clamp(16px, 4vw, 28px);
+    border: 1px solid var(--line); border-radius: 22px; background: var(--card);
+    box-shadow: 0 22px 50px -44px rgba(45, 35, 22, .5);
+  }
+  .status-line { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+  .status { font-family: var(--serif); font-size: 20px; }
+  .status em { font-style: normal; color: var(--accent); }
+  .meta { color: var(--muted); font-family: var(--mono); font-size: 10px; letter-spacing: .04em; }
+  .rule { height: 1px; margin: 16px 0; background: var(--line); }
+  .sealed {
+    display: flex; gap: 12px; align-items: center; padding: 14px;
+    border: 1px dashed var(--line); border-radius: 14px; background: rgba(232, 91, 55, .04);
+  }
+  .sealed .icon { font-size: 22px; }
+  .sealed .text { font-size: 12px; line-height: 1.7; color: var(--muted); }
+  .sealed .text b { color: var(--ink); font-weight: 600; }
+  textarea, input[type="text"] {
+    width: 100%; margin-top: 14px; padding: 12px 14px; resize: vertical;
+    border: 1px solid var(--line); border-radius: 14px; background: #fff;
+    color: var(--ink); font: inherit; font-size: 13px; line-height: 1.7;
+    min-height: 84px;
+  }
+  textarea:focus, input:focus { outline: 2px solid rgba(232, 91, 55, .35); outline-offset: 1px; }
+  .row { display: flex; gap: 9px; margin-top: 12px; flex-wrap: wrap; }
+  button {
+    min-height: 44px; padding: 0 20px; border: 1px solid var(--line); border-radius: 999px;
+    background: transparent; color: var(--ink); font: inherit; font-size: 13px; font-weight: 600;
+    cursor: pointer; transition: transform .18s, background .18s, color .18s;
+  }
+  button:hover { transform: translateY(-2px); }
+  button.primary { border-color: transparent; background: var(--ink); color: var(--paper); }
+  button.primary:hover { background: var(--accent); color: #fff8ef; }
+  button.ghost { color: var(--muted); }
+  button:disabled { opacity: .55; cursor: default; transform: none; }
+  .letters { margin: 6px 0 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+  .letter { padding: 13px 15px; border: 1px solid var(--line); border-radius: 14px; background: #fff; }
+  .letter .head { display: flex; justify-content: space-between; gap: 10px; color: var(--muted); font-family: var(--mono); font-size: 9.5px; letter-spacing: .05em; text-transform: uppercase; }
+  .letter .body { margin: 8px 0 0; font-size: 13.5px; line-height: 1.85; white-space: pre-wrap; word-break: break-word; }
+  .letter.mine { border-color: rgba(232, 91, 55, .35); background: rgba(232, 91, 55, .05); }
+  .empty { padding: 18px 0; color: var(--muted); font-size: 12.5px; line-height: 1.9; text-align: center; }
+  .hint { margin: 16px 0 0; padding-top: 14px; border-top: 1px solid var(--line); color: var(--muted); font-family: var(--mono); font-size: 9px; line-height: 1.9; letter-spacing: .04em; }
+  .toast { margin-top: 12px; font-size: 12px; color: var(--accent); min-height: 16px; text-align: center; }
+  .hidden { display: none !important; }
+  @media (prefers-reduced-motion: reduce) { * { transition-duration: .01ms !important; } }
+</style>
+</head>
+<body>
+<main class="app">
+  <p class="eyebrow">A Small Thing / 冷战ing</p>
+  <h1>话先放进信封</h1>
+  <p class="sub">冷战的时候，嘴硬说不出口的那些，别憋着扔掉。写完封起来，等和好那天一起打开。</p>
+
+  <section class="card" id="card">
+    <div class="empty">正在翻开抽屉…</div>
+  </section>
+  <div class="toast" id="toast"></div>
+  <p class="hint">只有 qi 和 fan 登录后能看到这里。<br>冷战中写下的内容，对方看不见，和好后才一起拆。</p>
+</main>
+
+<script>
+(function () {
+  "use strict";
+
+  var card = document.getElementById("card");
+  var toast = document.getElementById("toast");
+  var state = null;
+  var busy = false;
+
+  function api(method, payload) {
+    var options = { method: method, headers: { "Content-Type": "application/json" }, credentials: "same-origin" };
+    if (payload) options.body = JSON.stringify(payload);
+    return fetch("/api/coldwar", options).then(function (response) {
+      return response.json().then(function (data) {
+        if (!response.ok || !data || data.ok === false) {
+          throw new Error((data && data.error) || "请求失败");
+        }
+        return data;
+      });
+    });
+  }
+
+  function escapeHtml(value) {
+    return String(value == null ? "" : value).replace(/[&<>"']/g, function (character) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[character];
+    });
+  }
+
+  function say(message) {
+    toast.textContent = message || "";
+    if (message) window.clearTimeout(say.timer), say.timer = window.setTimeout(function () { toast.textContent = ""; }, 2600);
+  }
+
+  function dayText(ms) {
+    var span = Math.max(0, Date.now() - ms);
+    var days = Math.floor(span / 86400000);
+    var hours = Math.floor((span % 86400000) / 3600000);
+    if (days > 0) return "第 " + (days + 1) + " 天 · " + hours + " 小时";
+    var minutes = Math.floor((span % 3600000) / 60000);
+    return hours > 0 ? hours + " 小时 " + minutes + " 分" : Math.max(1, minutes) + " 分钟";
+  }
+
+  function dateText(value) {
+    if (!value) return "";
+    var date = new Date(value);
+    if (isNaN(date.getTime())) return "";
+    return (date.getMonth() + 1) + "月" + date.getDate() + "日 " + String(date.getHours()).padStart(2, "0") + ":" + String(date.getMinutes()).padStart(2, "0");
+  }
+
+  function renderIdle() {
+    card.innerHTML =
+      '<div class="status-line"><span class="status">现在没在冷战</span><span class="meta">IDLE</span></div>' +
+      '<div class="rule"></div>' +
+      '<div class="empty" style="padding:6px 0 2px;">如果心里有疙瘩，就从这里开始一次。<br>开始之后，两个人的字都会先进信封，不会立刻被读到。</div>' +
+      '<input type="text" id="reason" maxlength="60" placeholder="为什么开始？（可以只写一句，也可以空着）">' +
+      '<div class="row"><button class="primary" id="start" type="button">开始冷战</button></div>';
+    document.getElementById("start").addEventListener("click", function () {
+      submit("start", { reason: document.getElementById("reason").value });
+    });
+  }
+
+  function renderCold(data) {
+    var mine = (data.counts && data.counts.mine) || 0;
+    var partner = (data.counts && data.counts.partner) || 0;
+    card.innerHTML =
+      '<div class="status-line"><span class="status">冷战<em>进行中</em></span><span class="meta" id="clock">' + escapeHtml(dayText(new Date(data.session.startedAt).getTime())) + '</span></div>' +
+      '<div class="rule"></div>' +
+      '<div class="sealed"><span class="icon">✉️</span><div class="text">已经封存 <b>' + (mine + partner) + '</b> 封（你 ' + mine + ' · 对方 ' + partner + '）<br>现在谁都读不到，和好那一刻一起拆。</div></div>' +
+      '<textarea id="letter" maxlength="500" placeholder="写下来，但先别说出口的话…"></textarea>' +
+      '<div class="row"><button class="primary" id="send" type="button">封进信封</button><button class="ghost" id="end" type="button">我们和好吧 →</button></div>' +
+      '<div class="hint" style="border-top:0;padding-top:6px;">由 ' + escapeHtml(data.session.startedBy || "?") + ' 在 ' + escapeHtml(dateText(data.session.startedAt)) + ' 开始</div>';
+    document.getElementById("clock").textContent = dayText(new Date(data.session.startedAt).getTime());
+    document.getElementById("send").addEventListener("click", function () {
+      submit("send", { text: document.getElementById("letter").value });
+    });
+    document.getElementById("end").addEventListener("click", function () {
+      if (window.confirm("确定要和好吗？信封会一起打开，两个人都能读到。")) submit("end", {});
+    });
+    window.clearInterval(renderCold.timer);
+    renderCold.timer = window.setInterval(function () {
+      var el = document.getElementById("clock");
+      if (!el || !state || !state.session) return window.clearInterval(renderCold.timer);
+      el.textContent = dayText(new Date(state.session.startedAt).getTime());
+    }, 60000);
+  }
+
+  function renderEnded(data) {
+    var session = data.session || null;
+    var letters = data.letters || [];
+    var list = letters.length
+      ? '<ul class="letters">' + letters.map(function (letter) {
+          return '<li class="letter ' + (letter.sender === data.me ? "mine" : "") + '">' +
+            '<div class="head"><span>' + (letter.sender === data.me ? "你" : escapeHtml(letter.sender)) + '</span><span>' + escapeHtml(dateText(letter.createdAt)) + '</span></div>' +
+            '<p class="body">' + escapeHtml(letter.body) + '</p></li>';
+        }).join("") + '</ul>'
+      : '<div class="empty">这次冷战里，谁都没写信。</div>';
+
+    var head = session && session.endedAt
+      ? '<div class="status-line"><span class="status">已经和好</span><span class="meta">' + escapeHtml(dateText(session.endedAt)) + '</span></div>'
+      : '<div class="status-line"><span class="status">还没有过冷战</span><span class="meta">EMPTY</span></div>';
+
+    card.innerHTML = head +
+      '<div class="rule"></div>' +
+      '<div class="meta" style="margin-bottom:10px;">' +
+        (session && session.startedAt ? "上一次：由 " + escapeHtml(session.startedBy || "?") + " 在 " + escapeHtml(dateText(session.startedAt)) + " 开始" + (session.endedBy ? "，" + escapeHtml(session.endedBy === data.me ? "你" : session.endedBy) + " 提出和好" : "") : "翻开信封吧。") +
+      '</div>' + list +
+      '<div class="row"><button class="primary" id="start" type="button">又开始冷战 →</button></div>';
+    document.getElementById("start").addEventListener("click", function () { submit("start", {}); });
+  }
+
+  function render() {
+    if (!state) return;
+    if (state.active) renderCold(state);
+    else renderEnded(state);
+  }
+
+  function submit(action, payload) {
+    if (busy) return;
+    busy = true;
+    var buttons = card.querySelectorAll("button");
+    for (var i = 0; i < buttons.length; i += 1) buttons[i].disabled = true;
+
+    var body = { action: action };
+    if (payload) for (var key in payload) body[key] = payload[key];
+
+    api("POST", body).then(function (data) {
+      state = data;
+      busy = false;
+      if (action === "send") say("已经封好了。");
+      if (action === "end") say("信封打开了。");
+      if (action === "start") say("冷战开始了。", 1500);
+      render();
+    }).catch(function (error) {
+      busy = false;
+      for (var j = 0; j < buttons.length; j += 1) buttons[j].disabled = false;
+      say(error.message || "没成功，再试一次。");
+    });
+  }
+
+  api("GET").then(function (data) {
+    state = data;
+    render();
+  }).catch(function (error) {
+    card.innerHTML = '<div class="empty">' + escapeHtml(error.message || "读不到状态") + '<br>刷新一下试试。</div>';
+  });
+})();
+</script>
+</body>
+</html>
