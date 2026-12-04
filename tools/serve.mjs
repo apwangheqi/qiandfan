@@ -291,6 +291,18 @@ CREATE TABLE IF NOT EXISTS auth_throttle (
   reset_at TIMESTAMPTZ NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+CREATE TABLE IF NOT EXISTS auth_sessions (
+  sid TEXT PRIMARY KEY,
+  username TEXT NOT NULL,
+  role TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  revoked_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS auth_sessions_expires_idx ON auth_sessions (expires_at);
 `;
 
 async function ensureSchema() {
@@ -422,6 +434,8 @@ const SECURITY_HEADERS = {
   "X-Content-Type-Options": "nosniff",
   "X-Frame-Options": "DENY",
   "Referrer-Policy": "no-referrer",
+  "Cross-Origin-Opener-Policy": "same-origin",
+  "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
   "Content-Security-Policy": [
     "default-src 'self'",
     "img-src 'self' data: blob: https://*.volces.com",
@@ -433,6 +447,10 @@ const SECURITY_HEADERS = {
     "form-action 'self'",
   ].join("; "),
 };
+// 线上恒为 HTTPS，才下发 HSTS；本地开发不给，避免被强制缓存到 http。
+if (IS_RENDER) {
+  SECURITY_HEADERS["Strict-Transport-Security"] = "max-age=15552000; includeSubDomains";
+}
 
 function send(res, status, type, body, method = "GET") {
   const buffer = Buffer.from(body, "utf8");
@@ -695,15 +713,50 @@ function signSession(data) {
   return crypto.createHmac("sha256", SESSION_SECRET).update(data).digest("base64url");
 }
 
-function createSessionToken(account) {
+function createSessionToken(account, sid) {
   const payload = {
     u: account.username,
     r: account.role,
     i: account.id,
+    sid,
     exp: Date.now() + SESSION_TTL_MS,
   };
   const data = Buffer.from(JSON.stringify(payload)).toString("base64url");
   return `${data}.${signSession(data)}`;
+}
+
+async function registerSession(account) {
+  const sid = crypto.randomBytes(16).toString("hex");
+  await pool.query(`DELETE FROM auth_sessions WHERE expires_at < now()`);
+  await pool.query(
+    `INSERT INTO auth_sessions (sid, username, role, account_id, expires_at)
+     VALUES ($1, $2, $3, $4, now() + ($5 || ' milliseconds')::interval)`,
+    [sid, account.username, account.role, account.id, String(SESSION_TTL_MS)]
+  );
+  return sid;
+}
+
+async function revokeSession(sid) {
+  if (!sid) return;
+  try {
+    await pool.query(`UPDATE auth_sessions SET revoked_at = now() WHERE sid = $1`, [sid]);
+  } catch (error) {
+    console.error("  [PostgreSQL] 撤销会话失败：", error.message);
+  }
+}
+
+// 退出时只取 sid，不做完整会话校验（即使 Cookie 已损坏也要走到撤销分支）。
+function peekSessionSid(req) {
+  const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
+  if (!token) return null;
+  const dot = token.lastIndexOf(".");
+  if (dot <= 0) return null;
+  try {
+    const payload = JSON.parse(Buffer.from(token.slice(0, dot), "base64url").toString("utf8"));
+    return typeof payload.sid === "string" ? payload.sid : null;
+  } catch (error) {
+    return null;
+  }
 }
 
 async function readSession(req) {
@@ -732,8 +785,34 @@ async function readSession(req) {
     !payload ||
     typeof payload.u !== "string" ||
     typeof payload.i !== "string" ||
+    typeof payload.sid !== "string" ||
     !Number.isFinite(payload.exp) ||
     payload.exp < Date.now()
+  ) {
+    return null;
+  }
+
+  // 服务端会话登记：行不存在、已撤销或已过期都按未登录处理。
+  let sessionRow;
+  try {
+    const result = await pool.query(
+      `SELECT username, role, account_id, expires_at, revoked_at
+         FROM auth_sessions
+        WHERE sid = $1`,
+      [payload.sid]
+    );
+    sessionRow = result.rows[0];
+  } catch (error) {
+    console.error("  [PostgreSQL] 会话校验失败：", error.message);
+    return null;
+  }
+  if (
+    !sessionRow ||
+    sessionRow.revoked_at ||
+    new Date(sessionRow.expires_at) <= new Date() ||
+    sessionRow.username !== normalizeUsername(payload.u) ||
+    sessionRow.role !== payload.r ||
+    sessionRow.account_id !== payload.i
   ) {
     return null;
   }
@@ -861,7 +940,8 @@ async function handleLogin(req, res, account) {
   }
 
   await clearThrottle(buckets);
-  const token = createSessionToken(authenticated);
+  const sid = await registerSession(authenticated);
+  const token = createSessionToken(authenticated, sid);
   redirect(res, "/dashboard", 303, sessionCookie(req, token, Math.floor(SESSION_TTL_MS / 1000)));
 }
 
@@ -1062,6 +1142,7 @@ async function serveFile(req, res, pathname, account) {
   const blockedDir = segments.some((segment, index) => {
     if (segment.startsWith(".")) return true;                 // .git / .env / 其他隐藏
     if (index === 0 && segment === "tools") return true;      // 服务端代码目录
+    if (index === 0 && segment === "node_modules") return true; // 依赖源码不对外
     return false;
   });
   const blockedExt = /\.(mjs|sql|ya?ml|md|lock|log|sh|ps1|bat|cmd|env|pem|key|crt)$/i.test(relative);
@@ -2444,6 +2525,7 @@ async function handleRequest(req, res) {
     }
 
     if (pathname === "/logout") {
+      await revokeSession(peekSessionSid(req));
       redirect(res, "/login", 302, clearSessionCookie(req));
       return;
     }
