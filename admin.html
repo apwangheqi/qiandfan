@@ -286,6 +286,50 @@
       color: var(--ink);
     }
 
+    .visitor-options {
+      display: grid;
+      gap: 8px;
+      margin: 14px 0 4px;
+    }
+
+    .visitor-option {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 11px 13px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      cursor: pointer;
+      transition: border-color 0.2s, background 0.2s;
+    }
+
+    .visitor-option:hover {
+      border-color: var(--ink);
+    }
+
+    .visitor-option input {
+      margin: 3px 0 0;
+      accent-color: var(--accent-deep);
+    }
+
+    .visitor-option b {
+      display: block;
+      font-size: 12px;
+    }
+
+    .visitor-option small {
+      display: block;
+      margin-top: 3px;
+      color: var(--muted);
+      font-size: 10px;
+      line-height: 1.6;
+    }
+
+    .visitor-option:has(input:checked) {
+      border-color: var(--ink);
+      background: color-mix(in srgb, var(--ink) 5%, transparent);
+    }
+
     .account-group {
       margin-top: 18px;
     }
@@ -567,6 +611,41 @@
         <button class="admin-submit" id="uploadButton" type="submit">提交并自动部署</button>
         <p class="admin-message" id="uploadMessage" role="status"></p>
         <div id="uploadList" aria-live="polite"></div>
+      </section>
+
+      <section class="admin-card">
+        <h2>访客能看到什么</h2>
+        <p class="admin-card-desc">
+          这里的访客指除 qi / fan 以外的人（含临时账号）。改完即时生效，不用重新部署。
+          管家与上传工坊永远只对 qi / fan 开放，不随这一档变化。
+        </p>
+
+        <div class="visitor-options" id="visitorOptions" role="radiogroup" aria-label="访客权限">
+          <label class="visitor-option">
+            <input type="radio" name="visitorLevel" value="closed">
+            <span>
+              <b>什么都不给</b>
+              <small>登录后只看到空抽屉，不能打开任何小程序。</small>
+            </span>
+          </label>
+          <label class="visitor-option">
+            <input type="radio" name="visitorLevel" value="tools">
+            <span>
+              <b>只能用公开工具</b>
+              <small>能打开没上锁的小程序，看不到需要密码的那些。</small>
+            </span>
+          </label>
+          <label class="visitor-option">
+            <input type="radio" name="visitorLevel" value="all">
+            <span>
+              <b>可以看全部内容</b>
+              <small>连上锁的小程序卡片和内容也能看到、打开。</small>
+            </span>
+          </label>
+        </div>
+
+        <button class="admin-submit" id="visitorSave" type="button">保存访客权限</button>
+        <p class="admin-message" id="visitorMessage" role="status"></p>
       </section>
     </div>
 
@@ -927,6 +1006,61 @@
     refreshButton.addEventListener("click", loadUsers);
     loadUsers();
     loadUploads();
+
+    // ---- 访客权限 ----
+    const visitorOptions = document.getElementById("visitorOptions");
+    const visitorSave = document.getElementById("visitorSave");
+    const visitorMessage = document.getElementById("visitorMessage");
+
+    function setVisitorMessage(text, kind = "") {
+      visitorMessage.textContent = text;
+      visitorMessage.className = `admin-message${kind ? ` is-${kind}` : ""}`;
+    }
+
+    function pickedVisitorLevel() {
+      const picked = visitorOptions.querySelector('input[name="visitorLevel"]:checked');
+      return picked ? picked.value : "";
+    }
+
+    async function loadVisitor() {
+      try {
+        const response = await fetch("/api/site/visitor", {
+          cache: "no-store",
+          headers: { Accept: "application/json" },
+        });
+        const data = await readResponse(response);
+        const level = ["closed", "tools", "all"].includes(data.level) ? data.level : "tools";
+        const input = visitorOptions.querySelector(`input[value="${level}"]`);
+        if (input) input.checked = true;
+      } catch (error) {
+        setVisitorMessage(error.message, "error");
+      }
+    }
+
+    visitorSave.addEventListener("click", async () => {
+      const level = pickedVisitorLevel();
+      if (!level) {
+        setVisitorMessage("先选一档。", "error");
+        return;
+      }
+      visitorSave.disabled = true;
+      setVisitorMessage("正在保存…");
+      try {
+        const response = await fetch("/api/site/visitor", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({ level }),
+        });
+        await readResponse(response);
+        setVisitorMessage("已保存，访客刷新页面就生效。", "ok");
+      } catch (error) {
+        setVisitorMessage(error.message, "error");
+      } finally {
+        visitorSave.disabled = false;
+      }
+    });
+
+    loadVisitor();
   </script>
 </body>
 </html>
