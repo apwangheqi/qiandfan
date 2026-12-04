@@ -162,6 +162,25 @@ CREATE TABLE IF NOT EXISTS site_users (
   is_admin BOOLEAN DEFAULT false,
   created_at TIMESTAMP DEFAULT now()
 );
+
+CREATE TABLE IF NOT EXISTS coldwar_sessions (
+  id SERIAL PRIMARY KEY,
+  started_by TEXT NOT NULL,
+  reason TEXT,
+  started_at TIMESTAMPTZ DEFAULT now(),
+  ended_by TEXT,
+  ended_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS coldwar_letters (
+  id SERIAL PRIMARY KEY,
+  session_id INTEGER NOT NULL REFERENCES coldwar_sessions(id) ON DELETE CASCADE,
+  sender TEXT NOT NULL,
+  body TEXT NOT NULL,
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS coldwar_letters_session_idx ON coldwar_letters (session_id, id);
 `;
 
 async function ensureSchema() {
@@ -803,6 +822,199 @@ async function serveFile(req, res, pathname) {
 }
 
 // ---------------------------------------------------------------------------
+// 冷战ing · 信封
+// ---------------------------------------------------------------------------
+
+const COLDWAR_TEXT_MAX = 500;
+const COLDWAR_REASON_MAX = 60;
+
+async function coldwarSnapshot(me) {
+  const active = await pool.query(
+    `SELECT id, started_by, started_at
+       FROM coldwar_sessions
+      WHERE ended_at IS NULL
+      ORDER BY id DESC
+      LIMIT 1`
+  );
+  const current = active.rows[0] || null;
+
+  if (current) {
+    const counted = await pool.query(
+      `SELECT sender, count(*)::int AS total
+         FROM coldwar_letters
+        WHERE session_id = $1
+        GROUP BY sender`,
+      [current.id]
+    );
+
+    let mine = 0;
+    let partner = 0;
+    for (const row of counted.rows) {
+      if (row.sender === me) mine += row.total;
+      else partner += row.total;
+    }
+
+    return {
+      ok: true,
+      active: true,
+      me,
+      session: {
+        id: current.id,
+        startedBy: current.started_by,
+        startedAt: current.started_at,
+      },
+      counts: { mine, partner, total: mine + partner },
+      letters: [],
+    };
+  }
+
+  const last = await pool.query(
+    `SELECT id, started_by, started_at, ended_by, ended_at
+       FROM coldwar_sessions
+      ORDER BY id DESC
+      LIMIT 1`
+  );
+  const session = last.rows[0] || null;
+  let letters = [];
+
+  if (session) {
+    const rows = await pool.query(
+      `SELECT id, sender, body, created_at
+         FROM coldwar_letters
+        WHERE session_id = $1
+        ORDER BY id ASC
+        LIMIT 200`,
+      [session.id]
+    );
+    letters = rows.rows.map((row) => ({
+      id: row.id,
+      sender: row.sender,
+      body: row.body,
+      createdAt: row.created_at,
+    }));
+  }
+
+  return {
+    ok: true,
+    active: false,
+    me,
+    session: session
+      ? {
+          id: session.id,
+          startedBy: session.started_by,
+          startedAt: session.started_at,
+          endedBy: session.ended_by,
+          endedAt: session.ended_at,
+        }
+      : null,
+    letters,
+  };
+}
+
+async function findActiveSession() {
+  const result = await pool.query(
+    `SELECT id FROM coldwar_sessions WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1`
+  );
+  return result.rows[0] || null;
+}
+
+async function handleColdwar(req, res, account) {
+  if (!account) {
+    sendJson(res, 401, { ok: false, error: "请先登录。" }, req.method);
+    return;
+  }
+
+  const me = account.username;
+
+  if (req.method === "GET" || req.method === "HEAD") {
+    try {
+      sendJson(res, 200, await coldwarSnapshot(me), req.method);
+    } catch (error) {
+      console.error("  [PostgreSQL] 读取冷战状态失败：", error.message);
+      sendJson(res, 500, { ok: false, error: "数据库暂时读不到。" }, req.method);
+    }
+    return;
+  }
+
+  if (req.method !== "POST") {
+    res.writeHead(405, { Allow: "GET, POST, HEAD", "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Method not allowed");
+    return;
+  }
+
+  let body;
+  try {
+    body = await readJson(req);
+  } catch (error) {
+    sendJson(res, error.status || 400, { ok: false, error: error.message }, req.method);
+    return;
+  }
+
+  const action = String(body.action || "").trim();
+
+  try {
+    if (action === "start") {
+      if (await findActiveSession()) {
+        sendJson(res, 409, { ok: false, error: "已经在冷战里了。" }, req.method);
+        return;
+      }
+      const reason = String(body.reason || "").trim().slice(0, COLDWAR_REASON_MAX);
+      await pool.query(
+        `INSERT INTO coldwar_sessions (started_by, reason) VALUES ($1, $2)`,
+        [me, reason || null]
+      );
+      sendJson(res, 200, await coldwarSnapshot(me), req.method);
+      return;
+    }
+
+    if (action === "send") {
+      const session = await findActiveSession();
+      if (!session) {
+        sendJson(res, 409, { ok: false, error: "现在没有在冷战，先开始一次。" }, req.method);
+        return;
+      }
+
+      const text = String(body.text || "").trim();
+      if (!text) {
+        sendJson(res, 400, { ok: false, error: "信封还是空的。" }, req.method);
+        return;
+      }
+      if (text.length > COLDWAR_TEXT_MAX) {
+        sendJson(res, 400, { ok: false, error: `一封信最多 ${COLDWAR_TEXT_MAX} 个字。` }, req.method);
+        return;
+      }
+
+      await pool.query(
+        `INSERT INTO coldwar_letters (session_id, sender, body) VALUES ($1, $2, $3)`,
+        [session.id, me, text]
+      );
+      sendJson(res, 200, await coldwarSnapshot(me), req.method);
+      return;
+    }
+
+    if (action === "end") {
+      const session = await findActiveSession();
+      if (!session) {
+        sendJson(res, 409, { ok: false, error: "现在没有在冷战。" }, req.method);
+        return;
+      }
+
+      await pool.query(
+        `UPDATE coldwar_sessions SET ended_by = $1, ended_at = now() WHERE id = $2`,
+        [me, session.id]
+      );
+      sendJson(res, 200, await coldwarSnapshot(me), req.method);
+      return;
+    }
+
+    sendJson(res, 400, { ok: false, error: "不认识这个动作。" }, req.method);
+  } catch (error) {
+    console.error("  [PostgreSQL] 冷战写入失败：", error.message);
+    sendJson(res, 500, { ok: false, error: "数据库暂时写不进去。" }, req.method);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Router
 // ---------------------------------------------------------------------------
 
@@ -820,6 +1032,11 @@ async function handleRequest(req, res) {
 
     if (pathname === "/api/admin/users") {
       await handleAdminUsers(req, res, account);
+      return;
+    }
+
+    if (pathname === "/api/coldwar") {
+      await handleColdwar(req, res, account);
       return;
     }
 
