@@ -1249,13 +1249,73 @@ async function handlePrivateStatus(req, res, account) {
 // 一隅管家：先提供管理员可见的聊天占位与状态，外部模型代理后续再接。
 // ---------------------------------------------------------------------------
 
+const DEEPSEEK_BASE = String(process.env.DEEPSEEK_BASE_URL || "https://api.deepseek.com").replace(/\/+$/, "");
+const DEEPSEEK_MODEL = String(process.env.DEEPSEEK_MODEL || "deepseek-flash");
+
 function butlerConfigured() {
   return Boolean(String(process.env.DEEPSEEK_API_KEY || "").trim());
 }
 
+function sanitizeButlerHistory(history) {
+  if (!Array.isArray(history)) return [];
+  return history
+    .slice(-12)
+    .filter((entry) => entry && (entry.role === "user" || entry.role === "assistant"))
+    .map((entry) => ({
+      role: entry.role,
+      content: String(entry.content || "").trim().slice(0, 2000)
+    }))
+    .filter((entry) => entry.content);
+}
+
+async function callDeepSeekButler(messages) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20_000);
+  try {
+    const response = await fetch(`${DEEPSEEK_BASE}/chat/completions`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${process.env.DEEPSEEK_API_KEY}`,
+        "Content-Type": "application/json",
+        Accept: "application/json"
+      },
+      body: JSON.stringify({
+        model: DEEPSEEK_MODEL,
+        messages,
+        temperature: 0.7,
+        max_tokens: 600,
+        stream: false
+      }),
+      signal: controller.signal
+    });
+
+    const text = await response.text();
+    let data = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = null;
+    }
+
+    if (!response.ok) {
+      const error = new Error((data && data.error && data.error.message) || `DeepSeek 返回 ${response.status}`);
+      error.status = 502;
+      throw error;
+    }
+
+    const reply = data && data.choices && data.choices[0] && data.choices[0].message
+      ? String(data.choices[0].message.content || "").trim()
+      : "";
+    if (!reply) throw new Error("DeepSeek 没有返回内容。");
+    return reply;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function handleButlerStatus(req, res, account) {
   if (!requireAdmin(req, res, account)) return;
-  sendJson(res, 200, { ok: true, configured: butlerConfigured(), model: "deepseek-flash" }, req.method);
+  sendJson(res, 200, { ok: true, configured: butlerConfigured(), model: DEEPSEEK_MODEL }, req.method);
 }
 
 async function handleButlerChat(req, res, account) {
@@ -1281,11 +1341,32 @@ async function handleButlerChat(req, res, account) {
   }
 
   const configured = butlerConfigured();
-  const reply = configured
-    ? "管家已经读到模型配置，但外部对话代理还没有开启；当前仍不执行任何写网站的操作。"
-    : "这里是一隅管家的本地等候状态。你说的话只保留在当前页面；等 DeepSeek 后端代理接好后，我再在这里回复你。";
+  if (!configured) {
+    sendJson(res, 200, {
+      ok: true,
+      configured: false,
+      reply: "这里是一隅管家的本地等候状态。你说的话只保留在当前页面；等 DeepSeek 后端代理接好后，我再在这里回复你。"
+    }, req.method);
+    return;
+  }
 
-  sendJson(res, 200, { ok: true, configured, reply }, req.method);
+  const systemPrompt = "你是「一隅管家」，只服务 qi 与 fan 的私人站点。语气温柔、克制、简洁，可以日常聊天、记录想法、整理小程序构思，并给出只读建议；不要修改网站、覆盖文件、部署代码、执行系统命令，也不要编造站点里不存在的功能。";
+  const messages = [
+    { role: "system", content: systemPrompt },
+    ...sanitizeButlerHistory(body.history),
+    { role: "user", content: message }
+  ];
+
+  try {
+    const reply = await callDeepSeekButler(messages);
+    sendJson(res, 200, { ok: true, configured: true, reply }, req.method);
+  } catch (error) {
+    console.error("[一隅管家] DeepSeek 调用失败：", error.message);
+    sendJson(res, error.status || 502, {
+      ok: false,
+      error: "管家暂时连不上模型接口，这句话先留在当前页面。"
+    }, req.method);
+  }
 }
 
 // ---------------------------------------------------------------------------
