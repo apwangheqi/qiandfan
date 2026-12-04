@@ -75,3 +75,11 @@ CREATE TABLE IF NOT EXISTS admin_uploads (
   note TEXT,
   created_at TIMESTAMPTZ DEFAULT now()
 );
+
+-- 站点设置：目前只存访客权限档位 closed / tools / all
+CREATE TABLE IF NOT EXISTS site_settings (
+  id BOOLEAN PRIMARY KEY DEFAULT true,
+  visitor_level TEXT NOT NULL DEFAULT 'tools',
+  updated_at TIMESTAMPTZ DEFAULT now()
+);
+
