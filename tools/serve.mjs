@@ -1246,6 +1246,49 @@ async function handlePrivateStatus(req, res, account) {
 }
 
 // ---------------------------------------------------------------------------
+// 一隅管家：先提供管理员可见的聊天占位与状态，外部模型代理后续再接。
+// ---------------------------------------------------------------------------
+
+function butlerConfigured() {
+  return Boolean(String(process.env.DEEPSEEK_API_KEY || "").trim());
+}
+
+async function handleButlerStatus(req, res, account) {
+  if (!requireAdmin(req, res, account)) return;
+  sendJson(res, 200, { ok: true, configured: butlerConfigured(), model: "deepseek-flash" }, req.method);
+}
+
+async function handleButlerChat(req, res, account) {
+  if (!requireAdmin(req, res, account)) return;
+  if (req.method !== "POST") {
+    res.writeHead(405, { Allow: "POST", "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Method not allowed");
+    return;
+  }
+
+  let body;
+  try {
+    body = await readJson(req);
+  } catch (error) {
+    sendJson(res, error.status || 400, { ok: false, error: error.message }, req.method);
+    return;
+  }
+
+  const message = String(body.message || "").trim().slice(0, 2000);
+  if (!message) {
+    sendJson(res, 400, { ok: false, error: "先说点想留下的话。" }, req.method);
+    return;
+  }
+
+  const configured = butlerConfigured();
+  const reply = configured
+    ? "管家已经读到模型配置，但外部对话代理还没有开启；当前仍不执行任何写网站的操作。"
+    : "这里是一隅管家的本地等候状态。你说的话只保留在当前页面；等 DeepSeek 后端代理接好后，我再在这里回复你。";
+
+  sendJson(res, 200, { ok: true, configured, reply }, req.method);
+}
+
+// ---------------------------------------------------------------------------
 // 余温信箱
 // ---------------------------------------------------------------------------
 
@@ -1915,6 +1958,16 @@ async function handleRequest(req, res) {
 
     if (pathname === "/api/private/status") {
       await handlePrivateStatus(req, res, account);
+      return;
+    }
+
+    if (pathname === "/api/butler/status") {
+      await handleButlerStatus(req, res, account);
+      return;
+    }
+
+    if (pathname === "/api/butler/chat") {
+      await handleButlerChat(req, res, account);
       return;
     }
 
