@@ -243,10 +243,59 @@ CREATE TABLE IF NOT EXISTS admin_uploads (
   note TEXT,
   created_at TIMESTAMPTZ DEFAULT now()
 );
+
+CREATE TABLE IF NOT EXISTS site_settings (
+  id BOOLEAN PRIMARY KEY DEFAULT true,
+  visitor_level TEXT NOT NULL DEFAULT 'tools',
+  updated_at TIMESTAMPTZ DEFAULT now()
+);
 `;
 
 async function ensureSchema() {
   await pool.query(SCHEMA_SQL);
+}
+
+// ---------------------------------------------------------------------------
+// 访客权限：closed 什么也不给 / tools 可用公开小程序 / all 可看全部内容
+// ---------------------------------------------------------------------------
+
+const VISITOR_LEVELS = ["closed", "tools", "all"];
+let visitorLevel = "tools";
+
+async function loadVisitorLevel() {
+  try {
+    const result = await pool.query(`SELECT visitor_level FROM site_settings WHERE id = true LIMIT 1`);
+    const saved = result.rows[0] && result.rows[0].visitor_level;
+    visitorLevel = VISITOR_LEVELS.includes(saved) ? saved : "tools";
+  } catch (error) {
+    console.error("  [访客权限] 读取失败，暂按 tools 处理：", error.message);
+    visitorLevel = "tools";
+  }
+  return visitorLevel;
+}
+
+async function saveVisitorLevel(level) {
+  if (!VISITOR_LEVELS.includes(level)) {
+    const error = new Error("访客权限只能是 closed、tools 或 all。");
+    error.status = 400;
+    throw error;
+  }
+  await pool.query(
+    `INSERT INTO site_settings (id, visitor_level, updated_at)
+     VALUES (true, $1, now())
+     ON CONFLICT (id) DO UPDATE SET visitor_level = EXCLUDED.visitor_level, updated_at = now()`,
+    [level]
+  );
+  visitorLevel = level;
+  return visitorLevel;
+}
+
+function visitorCanUseApps(account) {
+  return isAdmin(account) || visitorLevel === "tools" || visitorLevel === "all";
+}
+
+function visitorCanSeeAll(account) {
+  return isAdmin(account) || visitorLevel === "all";
 }
 
 async function findTempUser(username) {
@@ -793,7 +842,11 @@ async function handleAdminUsers(req, res, account) {
 
 async function serveAppsJson(res, method, account) {
   const apps = await scanApps(root);
-  const visible = apps.filter((app) => !app.private || isAdmin(account));
+  if (!visitorCanUseApps(account)) {
+    send(res, 200, "application/json; charset=utf-8", "[]\n", method);
+    return;
+  }
+  const visible = apps.filter((app) => !app.private || visitorCanSeeAll(account));
   send(res, 200, "application/json; charset=utf-8", `${JSON.stringify(visible, null, 2)}\n`, method);
 }
 
@@ -825,9 +878,13 @@ async function serveFile(req, res, pathname, account) {
 
   const appParts = relative.split("/").filter(Boolean);
   if (appParts[0] === "apps" && appParts[1] && !isAdmin(account)) {
+    if (!visitorCanUseApps(account)) {
+      forbidden(res, method);
+      return;
+    }
     try {
       const meta = JSON.parse(await readFile(path.join(root, "apps", appParts[1], "app.json"), "utf8"));
-      if (meta.private === true) {
+      if (meta.private === true && !visitorCanSeeAll(account)) {
         forbidden(res, method);
         return;
       }
@@ -2042,6 +2099,32 @@ async function handleRequest(req, res) {
       return;
     }
 
+    if (pathname === "/api/site/visitor") {
+      if (!requireAdmin(req, res, account)) return;
+      if (method === "GET") {
+        sendJson(res, 200, { ok: true, level: await loadVisitorLevel() }, method);
+        return;
+      }
+      if (method === "POST") {
+        let body;
+        try {
+          body = await readJson(req);
+        } catch (error) {
+          sendJson(res, error.status || 400, { ok: false, error: error.message }, method);
+          return;
+        }
+        try {
+          const level = await saveVisitorLevel(String(body.level || ""));
+          sendJson(res, 200, { ok: true, level }, method);
+        } catch (error) {
+          sendJson(res, error.status || 500, { ok: false, error: error.message }, method);
+        }
+        return;
+      }
+      sendJson(res, 405, { ok: false, error: "只支持 GET / POST。" }, method);
+      return;
+    }
+
     if (pathname === "/api/butler/status") {
       await handleButlerStatus(req, res, account);
       return;
@@ -2264,6 +2347,7 @@ process.on("SIGTERM", () => shutdown("SIGTERM"));
 
 try {
   await ensureSchema();
+  await loadVisitorLevel();
   await loadAppPlugins();
   console.log("  [PostgreSQL] site_users 表已就绪。");
 } catch (error) {
