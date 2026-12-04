@@ -348,7 +348,6 @@ button.go[disabled]{opacity:.32;cursor:default;letter-spacing:.3em}
     say("正在显影，可以慢一点…");
     try {
       const data = await post("/render", { prompt: current.prompt, id: current.id });
-      current.imageUrl = data.url;
       current.model = data.model;
       const block = $("figureBlock");
       $("figure").src = data.url;
@@ -377,7 +376,7 @@ button.go[disabled]{opacity:.32;cursor:default;letter-spacing:.3em}
           palette: current.palette,
           visual_tone: current.visual_tone,
           note: current.note,
-          imageUrl: current.imageUrl || "",
+          id: current.id || null,
           imageModel: current.model || "",
         }),
       });

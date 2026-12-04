@@ -5,6 +5,8 @@
 // ---------------------------------------------------------------------------
 
 import zlib from "node:zlib";
+import dns from "node:dns/promises";
+import net from "node:net";
 import JSZip from "jszip";
 import PptxGenJS from "pptxgenjs";
 
@@ -347,12 +349,136 @@ function arkConfigured() {
   return Boolean(String(process.env.ARK_API_KEY || "").trim());
 }
 
-async function fetchImageDataUrl(url) {
-  const response = await fetch(url);
-  if (!response.ok) return null;
-  const buffer = Buffer.from(await response.arrayBuffer());
-  const mime = String(response.headers.get("content-type") || "image/png").split(";")[0];
-  return `data:${mime};base64,${buffer.toString("base64")}`;
+// ---------------------------------------------------------------------------
+// 取图防护：deck 只引用本账号记录里回写的图片，这里再兜一层 SSRF 校验。
+// 允许 https 公网地址与 data: 内联图；私网、loopback、链路本地、保留段、
+// 重定向、超时、超限体积与非图片类型一律丢弃。
+// ---------------------------------------------------------------------------
+
+const SAFE_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+const SAFE_IMAGE_TIMEOUT_MS = 5_000;
+
+function isPrivateIpv4(ip) {
+  const parts = ip.split(".").map(Number);
+  if (parts.length !== 4 || parts.some((n) => Number.isNaN(n) || n < 0 || n > 255)) return true;
+  const [a, b] = parts;
+  if (a === 0) return true; // 0.0.0.0/8
+  if (a === 127) return true; // loopback
+  if (a === 10) return true; // 10.0.0.0/8
+  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
+  if (a === 192 && b === 168) return true; // 192.168.0.0/16
+  if (a === 169 && b === 254) return true; // 169.254.0.0/16 链路本地
+  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT
+  if (a === 192 && b === 0) return true; // 192.0.0.0/24
+  if (a === 198 && b >= 18 && b <= 19) return true; // 198.18.0.0/15 基准段
+  if (a >= 224) return true; // 组播与保留段
+  return false;
+}
+
+function isPrivateIpv6(ip) {
+  const addr = ip.toLowerCase();
+  if (addr === "::1" || addr === "::") return true;
+  if (addr.startsWith("fc") || addr.startsWith("fd")) return true; // fc00::/7 ULA
+  if (/^fe[89ab]/.test(addr)) return true; // fe80::/10 链路本地
+  if (addr.startsWith("ff")) return true; // 组播
+  const mapped = addr.match(/::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+  if (mapped) return isPrivateIpv4(mapped[1]);
+  return false;
+}
+
+function isBlockedIp(ip) {
+  if (net.isIPv4(ip)) return isPrivateIpv4(ip);
+  if (net.isIPv6(ip)) return isPrivateIpv6(ip);
+  return true;
+}
+
+async function assertPublicHost(parsed) {
+  const hostname = parsed.hostname;
+  if (!hostname) throw new Error("图片地址不合法。");
+  if (net.isIP(hostname)) {
+    if (isBlockedIp(hostname)) throw new Error("图片地址指向内部网络。");
+    return;
+  }
+  let records = [];
+  try {
+    records = await dns.lookup(hostname, { all: true });
+  } catch {
+    throw new Error("图片地址解析失败。");
+  }
+  if (!records.length) throw new Error("图片地址解析失败。");
+  for (const record of records) {
+    if (isBlockedIp(record.address)) throw new Error("图片地址指向内部网络。");
+  }
+}
+
+function dataImageDataUrl(rawUrl) {
+  const match = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.*)$/s.exec(rawUrl);
+  if (!match) return null;
+  const decoded = Buffer.from(match[2], "base64");
+  if (!decoded.length || decoded.length > SAFE_IMAGE_MAX_BYTES) return null;
+  return `data:${match[1].toLowerCase()};base64,${decoded.toString("base64")}`;
+}
+
+async function fetchSafeImageDataUrl(rawUrl) {
+  const url = String(rawUrl || "").trim();
+  if (!url) return null;
+
+  if (url.startsWith("data:")) return dataImageDataUrl(url);
+
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:") return null;
+
+  try {
+    await assertPublicHost(parsed);
+  } catch {
+    return null;
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), SAFE_IMAGE_TIMEOUT_MS);
+  try {
+    const response = await fetch(url, {
+      method: "GET",
+      redirect: "manual",
+      signal: controller.signal,
+      headers: { Accept: "image/*" },
+    });
+    if (response.type === "opaqueredirect" || !response.ok) return null;
+
+    const contentType = String(response.headers.get("content-type") || "")
+      .split(";")[0]
+      .trim()
+      .toLowerCase();
+    if (!contentType.startsWith("image/")) return null;
+
+    const reader = response.body ? response.body.getReader() : null;
+    if (!reader) return null;
+
+    const chunks = [];
+    let size = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value ? value.byteLength : 0;
+      if (size > SAFE_IMAGE_MAX_BYTES) {
+        await reader.cancel();
+        return null;
+      }
+      if (value) chunks.push(Buffer.from(value));
+    }
+    const buffer = Buffer.concat(chunks);
+    if (!buffer.length) return null;
+    return `data:${contentType};base64,${buffer.toString("base64")}`;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function deckSections(text) {
@@ -663,6 +789,22 @@ async function handleDeck(req, res, ctx) {
   const muted = "8B8272";
   const title = cleanLine(body.title || text.split("\n")[0], 40) || "未命名";
 
+  // 图片只取本账号记录里回写的地址，不接受客户端直接传 URL，避免服务端被拉去抓内网。
+  const recordId = Number(body.id) || 0;
+  let storedImageUrl = "";
+  if (recordId) {
+    try {
+      const record = await ctx.pool.query(
+        `SELECT image_url FROM observation_records
+          WHERE id = $1 AND username = $2 LIMIT 1`,
+        [recordId, ownerName(ctx.account)]
+      );
+      storedImageUrl = record.rows[0] ? String(record.rows[0].image_url || "") : "";
+    } catch (error) {
+      console.error("  [observation] 图片记录读取失败：", error.message);
+    }
+  }
+
   let pptx;
   try {
     pptx = new PptxGenJS();
@@ -696,9 +838,9 @@ async function handleDeck(req, res, ctx) {
       });
     }
 
-    if (body.imageUrl) {
+    if (storedImageUrl) {
       try {
-        const dataUrl = await fetchImageDataUrl(body.imageUrl);
+        const dataUrl = await fetchSafeImageDataUrl(storedImageUrl);
         if (dataUrl) {
           const visual = pptx.addSlide();
           visual.background = { color: paper };
@@ -792,4 +934,10 @@ export async function handleApi(req, res, ctx) {
   }
 }
 
-export const __internal = { extractJson, normalizePalette, normalizeImagery };
+export const __internal = {
+  extractJson,
+  normalizePalette,
+  normalizeImagery,
+  isBlockedIp,
+  dataImageDataUrl,
+};
