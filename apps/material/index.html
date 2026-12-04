@@ -1,0 +1,405 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>材料实用工具 · 一隅</title>
+<link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
+<style>
+:root{--paper:#f5f0e6;--paper2:#fffdf8;--ink:#26231d;--muted:#7d7466;--line:rgba(38,35,29,.16);--accent:#4f7385;--soft:rgba(79,115,133,.12);--danger:#b64b38;--serif:"Songti SC","STSong","Noto Serif SC","SimSun",serif;--sans:"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Segoe UI",system-ui,sans-serif;--mono:"SFMono-Regular","Cascadia Code",Consolas,monospace}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:var(--paper);color:var(--ink);font-family:var(--sans)}
+body::before{content:"";position:fixed;inset:0;background:radial-gradient(circle at 18% 0%,rgba(79,115,133,.16),transparent 38%);pointer-events:none}
+.page{position:relative;z-index:1;width:min(1240px,100%);margin:0 auto;padding:26px 18px 48px}
+header{padding-bottom:18px;border-bottom:1px solid var(--line)}
+.eyebrow{margin:0 0 6px;color:var(--muted);font-family:var(--mono);font-size:10px;letter-spacing:.18em}
+h1{margin:0;font-family:var(--serif);font-size:clamp(28px,4vw,38px)}
+.subtitle{margin:8px 0 0;color:var(--muted);font-size:13px;line-height:1.7;max-width:760px}
+.layout{display:grid;grid-template-columns:220px 1fr;gap:18px;margin-top:20px}
+nav{display:flex;flex-direction:column;gap:6px}
+nav button{border:1px solid var(--line);background:var(--paper2);border-radius:12px;padding:11px 13px;text-align:left;font:inherit;color:var(--muted)}
+nav button.active{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+main{min-width:0}
+.module{display:none}.module.active{display:block}
+.card{background:var(--paper2);border:1px solid var(--line);border-radius:20px;padding:20px;margin-bottom:16px}
+.card h2{margin:0 0 6px;font-family:var(--serif);font-size:20px}
+.desc{margin:0 0 16px;color:var(--muted);font-size:12px;line-height:1.7}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(120px,1fr));gap:12px}
+.field label{display:block;margin-bottom:6px;color:var(--muted);font-size:11px}
+.field input,.field select,.field textarea{width:100%;min-height:40px;border:1px solid var(--line);border-radius:12px;background:#fff;padding:9px 11px;font:inherit}
+textarea{min-height:80px;resize:vertical}
+.actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+button{cursor:pointer;border:0;border-radius:999px;padding:10px 16px;font:inherit;background:var(--ink);color:var(--paper)}
+button.secondary{background:transparent;color:var(--ink);border:1px solid var(--line)}
+button.danger{background:transparent;color:var(--danger);border:1px solid rgba(182,75,56,.3)}
+.result{margin-top:16px;padding:14px;border:1px solid var(--line);border-radius:16px;background:var(--soft);font-size:13px;line-height:1.9}
+.result b{font-family:var(--mono)}
+.table-wrap{overflow:auto;border:1px solid var(--line);border-radius:16px;margin-top:14px}
+table{width:100%;border-collapse:collapse;font-size:12px;min-width:680px}
+th,td{padding:10px 9px;border-bottom:1px solid var(--line);text-align:left}
+th{background:var(--soft);white-space:nowrap}
+td input,td select{width:100%;min-width:90px;border:1px solid transparent;background:transparent;border-radius:8px;padding:7px 8px;font:inherit}
+.num{text-align:right;font-family:var(--mono)}
+.note{margin-top:10px;color:var(--muted);font-size:11px;line-height:1.7}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
+.term{border:1px solid var(--line);border-radius:16px;padding:14px;background:#fff}
+.term h3{margin:0 0 7px;font-size:14px}
+.term p{margin:0;color:var(--muted);font-size:12px;line-height:1.7}
+@media(max-width:820px){.layout{grid-template-columns:1fr}nav{flex-direction:row;overflow:auto}.grid{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+<div class="page">
+<header>
+  <p class="eyebrow">MATERIALS WORKSHOP</p>
+  <h1>材料实用工具</h1>
+  <p class="subtitle">面向材料工程课程、实验记录和基础计算。页面数据只在当前内存中，关闭前可导出 CSV/JSON。</p>
+</header>
+<div class="layout">
+<nav id="nav"></nav>
+<main id="main"></main>
+</div>
+</div>
+
+<script>
+const MODULES = [
+  ["tensile","拉伸试验"],["hardness","硬度换算"],["metallography","金相统计"],["particle","颗粒统计"],["orthogonal","正交试验"],
+  ["composition","成分计算"],["lever","杠杆定律"],["shrinkage","凝固收缩"],["heat","热处理记录"],["units","单位换算"],
+  ["error","误差分析"],["density","密度孔隙率"],["terms","术语卡片"],["report","报告框架"],["literature","文献摘录"]
+];
+const $=id=>document.getElementById(id);
+const n=v=>{const x=Number(v);return Number.isFinite(x)?x:0};
+const fmt=(x,d=2)=>Number(x||0).toLocaleString("zh-CN",{minimumFractionDigits:d,maximumFractionDigits:d});
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const escAttr=s=>esc(s);
+let heatRecords=[]; let litNotes=[];
+
+function nav(){
+  $("nav").innerHTML=MODULES.map(([id,name],i)=>`<button class="${i===0?"active":""}" data-module="${id}">${name}</button>`).join("");
+  $("nav").addEventListener("click",e=>{
+    const btn=e.target.closest("button"); if(!btn)return;
+    document.querySelectorAll("nav button").forEach(b=>b.classList.remove("active"));
+    btn.classList.add("active"); showModule(btn.dataset.module);
+  });
+}
+function showModule(id){document.querySelectorAll(".module").forEach(m=>m.classList.remove("active"));$("module-"+id).classList.add("active");}
+function card(title,desc,body){return `<section class="module card" id="module-${title.id}"><h2>${title.name}</h2><p class="desc">${desc}</p>${body}</section>`;}
+
+function renderShell(){
+  $("main").innerHTML = MODULES.map(([id,name])=>{
+    const body = BODIES[id] || "";
+    return `<section class="module ${id==="tensile"?"active":""}" id="module-${id}"><h2>${name}</h2><p class="desc">${DESC[id]||""}</p>${body}</section>`;
+  }).join("");
+}
+
+const DESC = {
+  tensile:"由载荷和试样尺寸计算屈服强度、抗拉强度、断后伸长率和断面收缩率。",
+  hardness:"布氏、洛氏、维氏之间的近似对照；不同材料和工况应以标准试验方法为准。",
+  metallography:"录入视场晶粒数量和面积，估算平均晶粒面积、等效直径与晶粒度参考值。",
+  particle:"录入颗粒直径，计算平均值、标准差、极值和分布区间。",
+  orthogonal:"按因素和水平生成试验组合，录入结果后计算各因素极差。",
+  composition:"由质量分数和摩尔质量换算摩尔分数，辅助配料计算。",
+  lever:"按两相成分和合金成分计算平衡相质量分数。",
+  shrinkage:"计算线收缩率，并给出体积收缩率近似值。",
+  heat:"记录热处理工艺参数，可导出 CSV 作为实验记录。",
+  units:"应力、密度、温度、长度等常用单位换算。",
+  error:"录入多次测量值，计算平均值、样本标准差和相对误差。",
+  density:"由质量和体积计算表观密度，并结合理论密度估算孔隙率。",
+  terms:"材料工程基础名词速记卡片。",
+  report:"选择实验类型，生成可复制的报告框架。",
+  literature:"记录论文材料体系、条件、结论和可引用数据。"
+};
+
+const BODIES = {
+tensile:`
+<div class="grid">
+  <div class="field"><label>原始直径 d₀ / mm</label><input id="tD0" type="number" step="0.01"></div>
+  <div class="field"><label>标距 L₀ / mm</label><input id="tL0" type="number" step="0.01"></div>
+  <div class="field"><label>屈服载荷 / N</label><input id="tFy" type="number" step="0.01"></div>
+  <div class="field"><label>最大载荷 / N</label><input id="tFm" type="number" step="0.01"></div>
+  <div class="field"><label>断后标距 Lu / mm</label><input id="tLu" type="number" step="0.01"></div>
+  <div class="field"><label>断后直径 du / mm</label><input id="tDu" type="number" step="0.01"></div>
+</div>
+<div class="actions"><button id="calcTensile">计算拉伸结果</button></div><div class="result" id="outTensile"></div>`,
+hardness:`
+<div class="grid">
+  <div class="field"><label>来源</label><select id="hFrom"><option value="HV">维氏 HV</option><option value="HRC">洛氏 HRC</option></select></div>
+  <div class="field"><label>目标</label><select id="hTo"><option value="HRC">洛氏 HRC</option><option value="HV">维氏 HV</option></select></div>
+  <div class="field"><label>硬度值</label><input id="hValue" type="number" step="0.1"></div>
+</div>
+<div class="actions"><button id="calcHardness">近似换算</button></div><div class="result" id="outHardness"></div><p class="note">对照表为工程近似值；正式报告应采用材料标准或实测硬度。</p>`,
+metallography:`
+<div class="grid">
+  <div class="field"><label>晶粒数量</label><input id="mCount" type="number" min="0"></div>
+  <div class="field"><label>视场面积 / mm²</label><input id="mArea" type="number" step="0.01"></div>
+  <div class="field"><label>放大倍数（可选）</label><input id="mMag" type="number" step="1"></div>
+</div>
+<div class="actions"><button id="calcMeta">计算金相统计</button></div><div class="result" id="outMeta"></div>`,
+particle:`
+<div class="field"><label>颗粒直径列表（mm，逗号或空格分隔）</label><textarea id="pValues" placeholder="1.2, 1.5, 1.1, 1.8"></textarea></div>
+<div class="actions"><button id="calcParticle">统计颗粒尺寸</button></div><div class="result" id="outParticle"></div>`,
+orthogonal:`
+<div class="grid">
+  <div class="field"><label>因素数量</label><input id="oFactors" type="number" min="2" max="4" value="3"></div>
+  <div class="field"><label>水平数量</label><input id="oLevels" type="number" min="2" max="3" value="2"></div>
+  <div class="field"><label>指标方向</label><select id="oBetter"><option value="max">越大越好</option><option value="min">越小越好</option></select></div>
+</div>
+<div class="actions"><button id="buildOrthogonal">生成试验组合</button><button class="secondary" id="calcOrthogonal">计算极差</button></div><div class="table-wrap"><table id="orthTable"></table></div><div class="result" id="outOrth"></div>`,
+composition:`
+<div class="table-wrap"><table id="compTable"><thead><tr><th>元素</th><th>质量分数 %</th><th>摩尔质量 g/mol</th></tr></thead><tbody></tbody></table></div>
+<div class="actions"><button id="addComp">增加一行</button><button id="calcComp">换算摩尔分数</button></div><div class="result" id="outComp"></div>`,
+lever:`
+<div class="grid">
+  <div class="field"><label>合金成分 C₀</label><input id="lC0" type="number" step="0.01"></div>
+  <div class="field"><label>固相成分 Ca</label><input id="lCa" type="number" step="0.01"></div>
+  <div class="field"><label>液相成分 Cb</label><input id="lCb" type="number" step="0.01"></div>
+</div>
+<div class="actions"><button id="calcLever">计算相比例</button></div><div class="result" id="outLever"></div>`,
+shrinkage:`
+<div class="grid">
+  <div class="field"><label>原始尺寸 L₀</label><input id="sL0" type="number" step="0.01"></div>
+  <div class="field"><label>凝固后尺寸 L₁</label><input id="sL1" type="number" step="0.01"></div>
+  <div class="field"><label>原始体积 V₀（可选）</label><input id="sV0" type="number" step="0.01"></div>
+</div>
+<div class="actions"><button id="calcShrink">计算收缩率</button></div><div class="result" id="outShrink"></div>`,
+heat:`
+<div class="grid">
+  <div class="field"><label>日期</label><input id="hDate" type="date"></div>
+  <div class="field"><label>工艺</label><select id="hProcess"><option>淬火</option><option>回火</option><option>退火</option><option>正火</option><option>时效</option></select></div>
+  <div class="field"><label>温度 / ℃</label><input id="hTemp" type="number" step="1"></div>
+  <div class="field"><label>保温时间 / min</label><input id="hTime" type="number" step="1"></div>
+  <div class="field"><label>冷却方式</label><input id="hCool" type="text" placeholder="水冷/油冷/空冷"></div>
+  <div class="field"><label>备注</label><input id="hNote" type="text"></div>
+</div>
+<div class="actions"><button id="addHeat">记入清单</button><button class="secondary" id="exportHeat">导出 CSV</button></div><div class="table-wrap"><table id="heatTable"></table></div>`,
+units:`
+<div class="grid">
+  <div class="field"><label>类型</label><select id="uType"><option value="stress">应力/强度</option><option value="density">密度</option><option value="temperature">温度</option><option value="length">长度</option></select></div>
+  <div class="field"><label>来源单位</label><select id="uFrom"></select></div>
+  <div class="field"><label>目标单位</label><select id="uTo"></select></div>
+  <div class="field"><label>数值</label><input id="uValue" type="number" step="0.01"></div>
+</div>
+<div class="actions"><button id="calcUnits">换算</button></div><div class="result" id="outUnits"></div>`,
+error:`
+<div class="field"><label>多次测量值（逗号或空格分隔）</label><textarea id="eValues" placeholder="10.1, 10.3, 9.9, 10.2"></textarea></div>
+<div class="field"><label>公认值/真值（可选）</label><input id="eTrue" type="number" step="0.01"></div>
+<div class="actions"><button id="calcError">计算误差</button></div><div class="result" id="outError"></div>`,
+density:`
+<div class="grid">
+  <div class="field"><label>质量 / g</label><input id="dMass" type="number" step="0.01"></div>
+  <div class="field"><label>体积 / cm³</label><input id="dVol" type="number" step="0.01"></div>
+  <div class="field"><label>理论密度 g/cm³（可选）</label><input id="dTheo" type="number" step="0.01"></div>
+</div>
+<div class="actions"><button id="calcDensity">计算密度孔隙率</button></div><div class="result" id="outDensity"></div>`,
+terms:`<div class="cards" id="termCards"></div>`,
+report:`
+<div class="field"><label>实验类型</label><select id="rType"><option>拉伸试验</option><option>硬度试验</option><option>金相观察</option><option>热处理</option><option>颗粒尺寸分析</option></select></div>
+<div class="actions"><button id="genReport">生成报告框架</button><button class="secondary" id="copyReport">复制文本</button></div><div class="result" id="outReport"></div>`,
+literature:`
+<div class="grid">
+  <div class="field"><label>题名</label><input id="lTitle" type="text"></div>
+  <div class="field"><label>材料体系</label><input id="lMat" type="text"></div>
+  <div class="field"><label>实验条件</label><input id="lCond" type="text"></div>
+  <div class="field"><label>结论/数据</label><input id="lNote" type="text"></div>
+</div>
+<div class="actions"><button id="addLit">加入摘录</button><button class="secondary" id="exportLit">导出 CSV</button></div><div class="table-wrap"><table id="litTable"></table></div>`
+};
+
+const TERMS = [
+  ["晶体结构","原子在晶体中的有序排列方式，常见有体心立方、面心立方、密排六方。"],
+  ["位错","晶体中原子排列的线缺陷，是影响金属强度和塑性的重要结构。"],
+  ["扩散","原子或分子在浓度梯度等驱动下发生迁移，影响相变、焊接和热处理。"],
+  ["固溶体","溶质原子溶入溶剂晶格形成的均匀固相，可产生固溶强化。"],
+  ["珠光体","铁碳合金中共析组织，由铁素体和渗碳体交替层片组成。"],
+  ["马氏体","淬火快速冷却形成的亚稳组织，硬度高但脆性通常较大。"],
+  ["退火","加热保温后缓慢冷却，用于降低硬度、消除应力、均匀组织。"],
+  ["正火","加热后在空气中冷却，细化组织并改善力学性能。"],
+  ["淬火","快速冷却获得高硬度组织，常配合回火使用。"],
+  ["回火","淬火后重新加热，降低脆性、稳定组织并调整韧性。"],
+  ["晶粒","晶体内部取向一致的小区域，晶粒尺寸影响强度和塑性。"],
+  ["加工硬化","塑性变形后位错增殖和交互作用，使材料强度上升、塑性下降。"],
+  ["屈服强度","材料开始发生明显塑性变形时对应的应力。"],
+  ["抗拉强度","材料在断裂前所能承受的最大工程应力。"],
+  ["孔隙率","材料中孔隙体积占总体积的比例，影响密度、强度和渗透性。"]
+];
+
+const UNIT_SETS = {
+  stress:{from:["MPa","psi","N/mm²"],to:["MPa","psi","N/mm²"],factor:{ "MPa>psi":145.038, "psi>MPa":1/145.038, "MPa>N/mm²":1, "N/mm²>MPa":1, "psi>N/mm²":0.00689476, "N/mm²>psi":145.038 }},
+  density:{from:["g/cm³","kg/m³"],to:["g/cm³","kg/m³"],factor:{"g/cm³>kg/m³":1000,"kg/m³>g/cm³":0.001}},
+  temperature:{from:["℃","℉","K"],to:["℃","℉","K"],factor:{}},
+  length:{from:["mm","cm","m","inch"],to:["mm","cm","m","inch"],factor:{"mm>cm":0.1,"cm>mm":10,"cm>m":0.01,"m>cm":100,"mm>m":0.001,"m>mm":1000,"inch>mm":25.4,"mm>inch":1/25.4,"cm>inch":1/2.54,"inch>cm":2.54,"m>inch":39.3701,"inch>m":0.0254}}
+};
+
+function csvEscape(v){const s=String(v??"");return /[",\n]/.test(s)?`"${s.replace(/"/g,'""')}"`:s}
+function download(name,text,mime){const blob=new Blob(["\uFEFF"+text],{type:mime||"text/csv;charset=utf-8"});const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download=name;document.body.append(a);a.click();a.remove();URL.revokeObjectURL(url)}
+function tableCsv(headers,rows){return [headers,...rows].map(r=>r.map(csvEscape).join(",")).join("\n")}
+
+function init(){
+  nav(); renderShell();
+  $("compTable").querySelector("tbody").innerHTML = compRow()+compRow();
+  bindEvents(); renderTerms(); renderHeat(); renderLit(); updateUnits();
+}
+
+function compRow(){return `<tr><td><input data-comp="name" placeholder="元素"></td><td><input data-comp="mass" type="number" step="0.01"></td><td><input data-comp="molar" type="number" step="0.01"></td></tr>`}
+function bindEvents(){
+  $("calcTensile").onclick=calcTensile; $("calcHardness").onclick=calcHardness; $("calcMeta").onclick=calcMeta; $("calcParticle").onclick=calcParticle;
+  $("buildOrthogonal").onclick=buildOrthogonal; $("calcOrthogonal").onclick=calcOrthogonal;
+  $("addComp").onclick=()=>$("compTable").querySelector("tbody").insertAdjacentHTML("beforeend",compRow()); $("calcComp").onclick=calcComp;
+  $("calcLever").onclick=calcLever; $("calcShrink").onclick=calcShrink; $("addHeat").onclick=addHeat; $("exportHeat").onclick=exportHeat;
+  $("uType").onchange=updateUnits; $("calcUnits").onclick=calcUnits; $("calcError").onclick=calcError; $("calcDensity").onclick=calcDensity;
+  $("genReport").onclick=genReport; $("copyReport").onclick=copyReport; $("addLit").onclick=addLit; $("exportLit").onclick=exportLit;
+}
+
+function calcTensile(){
+  const d0=n($("tD0").value), L0=n($("tL0").value), Fy=n($("tFy").value), Fm=n($("tFm").value), Lu=n($("tLu").value), du=n($("tDu").value);
+  if(d0<=0||L0<=0){$("outTensile").innerHTML="请填写原始直径和标距。";return}
+  const A0=Math.PI*d0*d0/4, Au=du>0?Math.PI*du*du/4:0;
+  const Re=Fy>0?Fy/A0:null, Rm=Fm>0?Fm/A0:null;
+  const A=Lu>L0?(Lu-L0)/L0*100:null, Z=Au>0?(A0-Au)/A0*100:null;
+  $("outTensile").innerHTML=`原始面积 A₀ = <b>${fmt(A0)}</b> mm²<br>屈服强度 Re = <b>${Re===null?"—":fmt(Re)+" MPa"}</b><br>抗拉强度 Rm = <b>${Rm===null?"—":fmt(Rm)+" MPa"}</b><br>断后伸长率 A = <b>${A===null?"—":fmt(A)+" %"}</b><br>断面收缩率 Z = <b>${Z===null?"—":fmt(Z)+" %"}</b>`;
+}
+
+const HV_HRC=[[200,18],[250,25],[300,30],[350,36],[400,41],[450,45],[500,49],[550,53],[600,56],[650,59],[700,61],[750,63],[800,65]];
+function hardnessConvert(value,from,to){
+  if(from===to)return value;
+  if(from==="HV"&&to==="HRC"){let prev=HV_HRC[0];for(const [hv,hrc] of HV_HRC){if(value<=hv)return prev[1]+(hrc-prev[1])*(value-prev[0])/(hv-prev[0]);prev=[hv,hrc]}return null}
+  if(from==="HRC"&&to==="HV"){let prev=HV_HRC[0];for(const [hv,hrc] of HV_HRC){if(value<=hrc)return prev[0]+(hv-prev[0])*(value-prev[1])/(hrc-prev[1]);prev=[hv,hrc]}return null}
+  return null;
+}
+function calcHardness(){
+  const value=n($("hValue").value), out=hardnessConvert(value,$("hFrom").value,$("hTo").value);
+  $("outHardness").innerHTML = out===null?"超出近似对照范围，建议查材料标准。":`换算结果 ≈ <b>${fmt(out,1)}</b> ${$("hTo").value}`;
+}
+
+function calcMeta(){
+  const count=n($("mCount").value), area=n($("mArea").value);
+  if(count<=0||area<=0){$("outMeta").innerHTML="请填写晶粒数量和视场面积。";return}
+  const avgArea=area/count, diameter=Math.sqrt(4*avgArea/Math.PI);
+  const G=Math.max(0,3.321928*Math.log2(count/area)-2.954);
+  $("outMeta").innerHTML=`平均晶粒面积 = <b>${fmt(avgArea,4)}</b> mm²<br>等效直径 = <b>${fmt(diameter,4)}</b> mm<br>参考晶粒度 G ≈ <b>${fmt(G,1)}</b>（仅供估算）`;
+}
+
+function stats(values){
+  const arr=values.map(Number).filter(x=>Number.isFinite(x));
+  const mean=arr.reduce((a,b)=>a+b,0)/arr.length;
+  const sd=arr.length>1?Math.sqrt(arr.reduce((a,b)=>a+(b-mean)**2,0)/(arr.length-1)):0;
+  return {arr,mean,sd,min:Math.min(...arr),max:Math.max(...arr)};
+}
+function parseValues(text){return text.split(/[,，\s;；]+/).filter(Boolean).map(Number)}
+function calcParticle(){
+  const s=stats(parseValues($("pValues").value));
+  if(!s.arr.length){$("outParticle").innerHTML="请输入至少一个直径值。";return}
+  $("outParticle").innerHTML=`样本数 = <b>${s.arr.length}</b><br>平均值 = <b>${fmt(s.mean)}</b><br>标准差 = <b>${fmt(s.sd)}</b><br>最小 / 最大 = <b>${fmt(s.min)} / ${fmt(s.max)}</b><br>分布区间 = <b>${fmt(s.max-s.min)}</b>`;
+}
+
+let orthogonalRows=[];
+function combinations(factors,levels){const rows=[[]];for(let i=0;i<factors;i++){const next=[];for(const row of rows)for(let l=1;l<=levels;l++)next.push([...row,l]);orthogonalRows=next}return orthogonalRows}
+function buildOrthogonal(){
+  const f=Math.round(n($("oFactors").value)), l=Math.round(n($("oLevels").value));
+  if(f<2||f>4||l<2||l>3){$("outOrth").innerHTML="因素 2–4，水平 2–3。";return}
+  const rows=combinations(f,l);
+  $("orthTable").innerHTML=`<thead><tr>${Array.from({length:f},(_,i)=>`<th>因素 ${String.fromCharCode(65+i)}</th>`).join("")}<th>试验指标</th></tr></thead><tbody>${rows.map((r,i)=>`<tr>${r.map(v=>`<td>水平 ${v}</td>`).join("")}<td><input data-result="${i}" type="number" step="0.01"></td></tr>`).join("")}</tbody>`;
+}
+function calcOrthogonal(){
+  const f=Math.round(n($("oFactors").value)); const inputs=[...document.querySelectorAll("[data-result]")];
+  if(!inputs.length){$("outOrth").innerHTML="先生成试验组合。";return}
+  const results=inputs.map(x=>n(x.value)); const better=$("oBetter").value;
+  const ranges=[];
+  for(let i=0;i<f;i++){
+    const byLevel={};
+    orthogonalRows.forEach((row,idx)=>{(byLevel[row[i]] ??= []).push(results[idx])});
+    const means=Object.values(byLevel).map(a=>a.reduce((x,y)=>x+y,0)/a.length);
+    ranges.push(Math.max(...means)-Math.min(...means));
+  }
+  const order=ranges.map((r,i)=>({i,r})).sort((a,b)=>better==="max"?b.r-a.r:a.r-b.r);
+  $("outOrth").innerHTML=`各因素极差：${ranges.map((r,i)=>`因素 ${String.fromCharCode(65+i)} ${fmt(r)}`).join("，")}<br>影响优先级：<b>${order.map(x=>String.fromCharCode(65+x.i)).join(" > ")}</b>`;
+}
+
+function calcComp(){
+  const rows=[...document.querySelectorAll("#compTable tbody tr")].map(tr=>({name:tr.querySelector('[data-comp="name"]').value.trim(),mass:n(tr.querySelector('[data-comp="mass"]').value),molar:n(tr.querySelector('[data-comp="molar"]').value)})).filter(r=>r.mass>0&&r.molar>0);
+  if(!rows.length){$("outComp").innerHTML="请填写质量分数和摩尔质量。";return}
+  const moles=rows.map(r=>r.mass/r.molar), total=moles.reduce((a,b)=>a+b,0);
+  $("outComp").innerHTML=rows.map((r,i)=>`${esc(r.name||"元素")}：摩尔分数 <b>${fmt(moles[i]/total*100)} %</b>`).join("<br>");
+}
+
+function calcLever(){
+  const c0=n($("lC0").value), ca=n($("lCa").value), cb=n($("lCb").value);
+  if(cb===ca){$("outLever").innerHTML="两相成分不能相等。";return}
+  const solid=(cb-c0)/(cb-ca)*100, liquid=(c0-ca)/(cb-ca)*100;
+  $("outLever").innerHTML=`固相质量分数 ≈ <b>${fmt(solid)} %</b><br>液相质量分数 ≈ <b>${fmt(liquid)} %</b>`;
+}
+
+function calcShrink(){
+  const l0=n($("sL0").value), l1=n($("sL1").value), v0=n($("sV0").value);
+  if(l0<=0){$("outShrink").innerHTML="请填写原始尺寸。";return}
+  const linear=(l0-l1)/l0*100; const volume=v0>0?(1-Math.pow(l1/l0,3))*100:null;
+  $("outShrink").innerHTML=`线收缩率 ≈ <b>${fmt(linear)} %</b>${volume===null?"":`<br>体积收缩率（按立方体近似）≈ <b>${fmt(volume)} %</b>`}`;
+}
+
+function addHeat(){
+  heatRecords.push({date:$("hDate").value,process:$("hProcess").value,temp:n($("hTemp").value),time:n($("hTime").value),cool:$("hCool").value,note:$("hNote").value});
+  renderHeat();
+}
+function renderHeat(){
+  $("heatTable").innerHTML=`<thead><tr><th>日期</th><th>工艺</th><th>温度℃</th><th>时间min</th><th>冷却</th><th>备注</th></tr></thead><tbody>${heatRecords.map((r,i)=>`<tr><td>${esc(r.date)}</td><td>${esc(r.process)}</td><td>${r.temp}</td><td>${r.time}</td><td>${esc(r.cool)}</td><td>${esc(r.note)}</td><td><button class="danger" data-heat="${i}">删</button></td></tr>`).join("")}</tbody>`;
+  $("heatTable").onclick=e=>{const i=e.target.dataset.heat;if(i!=null){heatRecords.splice(Number(i),1);renderHeat()}};
+}
+function exportHeat(){download("热处理记录.csv",tableCsv(["日期","工艺","温度℃","保温时间min","冷却方式","备注"],heatRecords.map(r=>[r.date,r.process,r.temp,r.time,r.cool,r.note])))}
+
+function updateUnits(){
+  const set=UNIT_SETS[$("uType").value];
+  $("uFrom").innerHTML=set.from.map(x=>`<option>${x}</option>`).join(""); $("uTo").innerHTML=set.to.map(x=>`<option>${x}</option>`).join("");
+}
+function calcUnits(){
+  const type=$("uType").value, from=$("uFrom").value, to=$("uTo").value, value=n($("uValue").value);
+  let out;
+  if(type==="temperature"){
+    let c=from==="℃"?value:from==="℉"?(value-32)*5/9:value-273.15;
+    out=to==="℃"?c:to==="℉"?c*9/5+32:c+273.15;
+  } else {
+    const key=`${from}>${to}`; const f=UNIT_SETS[type].factor[key]??1; out=value*f;
+  }
+  $("outUnits").innerHTML=`结果 = <b>${fmt(out,4)}</b> ${to}`;
+}
+
+function calcError(){
+  const s=stats(parseValues($("eValues").value)); const trueValue=n($("eTrue").value);
+  if(!s.arr.length){$("outError").innerHTML="请输入测量值。";return}
+  const rel=trueValue!==0?Math.abs(s.mean-trueValue)/Math.abs(trueValue)*100:null;
+  $("outError").innerHTML=`平均值 = <b>${fmt(s.mean)}</b><br>样本标准差 = <b>${fmt(s.sd)}</b>${rel===null?"":`<br>相对误差 = <b>${fmt(rel)} %</b>`}`;
+}
+
+function calcDensity(){
+  const mass=n($("dMass").value), vol=n($("dVol").value), theo=n($("dTheo").value);
+  if(mass<=0||vol<=0){$("outDensity").innerHTML="请填写质量和体积。";return}
+  const density=mass/vol, porosity=theo>0?Math.max(0,(1-density/theo)*100):null;
+  $("outDensity").innerHTML=`表观密度 = <b>${fmt(density)}</b> g/cm³${porosity===null?"":`<br>孔隙率 ≈ <b>${fmt(porosity)} %</b>`}`;
+}
+
+function renderTerms(){$("termCards").innerHTML=TERMS.map(([t,d])=>`<div class="term"><h3>${t}</h3><p>${d}</p></div>`).join("")}
+
+const REPORT_TPL={
+  "拉伸试验":["实验目的","实验原理：应力、伸长率和断面收缩率的定义","试样与设备：记录原始尺寸、设备型号","实验步骤：装夹、加载、记录屈服与最大载荷","数据处理：引用拉伸试验计算器结果","结论与误差分析"],
+  "硬度试验":["实验目的","实验原理：硬度表征材料抵抗局部变形的能力","试样与设备：记录试样状态、硬度计型号","实验步骤：测点位置、载荷、保载时间","数据处理：硬度平均值与分散性","结论与误差分析"],
+  "金相观察":["实验目的","实验原理：晶粒、相组成与组织观察","试样制备：取样、镶嵌、打磨、抛光、腐蚀","显微观察：放大倍数、视场描述","数据处理：晶粒尺寸与组织统计","结论"],
+  "热处理":["实验目的","实验原理：加热、保温和冷却对组织性能的影响","工艺参数：温度、保温时间、冷却方式","实验步骤与记录","组织/性能变化","结论"],
+  "颗粒尺寸分析":["实验目的","实验原理：粒度分布与统计指标","样品制备与测量方法","数据处理：平均值、标准差、分布区间","结论"]
+};
+function genReport(){
+  const t=$("rType").value; $("outReport").innerHTML=REPORT_TPL[t].map(x=>`【${x}】\n\n`).join("");
+}
+function copyReport(){navigator.clipboard?.writeText($("outReport").innerText)}
+
+function addLit(){
+  litNotes.push({title:$("lTitle").value,mat:$("lMat").value,cond:$("lCond").value,note:$("lNote").value}); renderLit();
+}
+function renderLit(){
+  $("litTable").innerHTML=`<thead><tr><th>题名</th><th>材料体系</th><th>实验条件</th><th>结论/数据</th><th></th></tr></thead><tbody>${litNotes.map((r,i)=>`<tr><td>${esc(r.title)}</td><td>${esc(r.mat)}</td><td>${esc(r.cond)}</td><td>${esc(r.note)}</td><td><button class="danger" data-lit="${i}">删</button></td></tr>`).join("")}</tbody>`;
+  $("litTable").onclick=e=>{const i=e.target.dataset.lit;if(i!=null){litNotes.splice(Number(i),1);renderLit()}};
+}
+function exportLit(){download("文献摘录.csv",tableCsv(["题名","材料体系","实验条件","结论/数据"],litNotes.map(r=>[r.title,r.mat,r.cond,r.note])))}
+
+init();
+</script>
+</body>
+</html>
