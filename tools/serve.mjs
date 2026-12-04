@@ -33,7 +33,8 @@ const SESSION_TTL_MS = SESSION_DAYS * 24 * 60 * 60 * 1000;
 const BCRYPT_ROUNDS = 10;
 
 const RATE_WINDOW_MS = 10 * 60 * 1000;
-const RATE_MAX_FAILURES = 8;
+const RATE_MAX_FAILURES = 8;      // 同一 IP
+const RATE_ACCOUNT_FAILURES = 30; // 同一账号（放宽，防止被恶意锁死）
 const loginAttempts = new Map();
 
 function fatal(message) {
@@ -610,14 +611,14 @@ function clientAddress(req) {
   return chain.length > 0 ? chain[chain.length - 1] : req.socket.remoteAddress || "unknown";
 }
 
-function isRateLimited(key) {
+function entryExceeds(key, max) {
   const entry = loginAttempts.get(key);
   if (!entry) return false;
   if (entry.resetAt < Date.now()) {
     loginAttempts.delete(key);
     return false;
   }
-  return entry.count >= RATE_MAX_FAILURES;
+  return entry.count >= max;
 }
 
 function recordFailure(key) {
@@ -632,16 +633,22 @@ function recordFailure(key) {
   entry.count += 1;
 }
 
-// 限流落库：进程重启不归零，且同时按 IP 与账号两个维度计数（分散 IP 撞同一账号也拦得住）。
-// 数据库出问题时一律放行，绝不因为限流器故障把正常登录挡在门外。
+// 限流落库：进程重启不归零，同时按 IP 与账号两个维度计数。
+// IP 阈值收紧（挡同一来源的集中爆破），账号阈值放宽（避免有人用错密码把 qi 锁在门外）。
+// 数据库出问题时一律放行，绝不因为限流器故障挡住正常登录。
 async function throttleBlocked(buckets) {
   if (!buckets.length) return false;
-  if (buckets.some((bucket) => isRateLimited(bucket))) return true;
+  if (buckets.some((bucket) => entryExceeds(bucket.key, bucket.max))) return true;
   try {
+    const limits = JSON.stringify(buckets.map((bucket) => [bucket.key, bucket.max]));
     const result = await pool.query(
-      `SELECT bucket FROM auth_throttle
-        WHERE bucket = ANY($1::text[]) AND fails >= $2 AND reset_at > now()`,
-      [buckets, RATE_MAX_FAILURES]
+      `SELECT t.bucket
+         FROM auth_throttle t
+         JOIN jsonb_array_elements($1::jsonb) AS l(item)
+           ON t.bucket = l.item->>0
+        WHERE t.reset_at > now()
+          AND t.fails >= (l.item->>1)::int`,
+      [limits]
     );
     return result.rowCount > 0;
   } catch (error) {
@@ -651,29 +658,30 @@ async function throttleBlocked(buckets) {
 }
 
 async function bumpThrottle(buckets) {
-  if (!buckets.length) return;
-  try {
-    await pool.query(
-      `INSERT INTO auth_throttle (bucket, fails, reset_at, updated_at)
-       VALUES ($1, 1, now() + ($2 || ' milliseconds')::interval, now())
-       ON CONFLICT (bucket) DO UPDATE
-          SET fails = CASE WHEN auth_throttle.reset_at <= now() THEN 1 ELSE auth_throttle.fails + 1 END,
-              reset_at = CASE WHEN auth_throttle.reset_at <= now()
-                              THEN now() + ($2 || ' milliseconds')::interval
-                              ELSE auth_throttle.reset_at END,
-              updated_at = now()`,
-      [buckets[0], String(RATE_WINDOW_MS)]
-    );
-    if (buckets.length > 1) await bumpThrottle(buckets.slice(1));
-  } catch (error) {
-    console.error("  [PostgreSQL] 写入限流记录失败：", error.message);
+  for (const { key } of buckets) {
+    try {
+      await pool.query(
+        `INSERT INTO auth_throttle (bucket, fails, reset_at, updated_at)
+         VALUES ($1, 1, now() + ($2 || ' milliseconds')::interval, now())
+         ON CONFLICT (bucket) DO UPDATE
+            SET fails = CASE WHEN auth_throttle.reset_at <= now() THEN 1 ELSE auth_throttle.fails + 1 END,
+                reset_at = CASE WHEN auth_throttle.reset_at <= now()
+                                THEN now() + ($2 || ' milliseconds')::interval
+                                ELSE auth_throttle.reset_at END,
+                updated_at = now()`,
+        [key, String(RATE_WINDOW_MS)]
+      );
+    } catch (error) {
+      console.error("  [PostgreSQL] 写入限流记录失败：", error.message);
+    }
   }
 }
 
 async function clearThrottle(buckets) {
-  for (const bucket of buckets) loginAttempts.delete(bucket);
+  const keys = buckets.map((bucket) => bucket.key);
+  for (const key of keys) loginAttempts.delete(key);
   try {
-    await pool.query(`DELETE FROM auth_throttle WHERE bucket = ANY($1::text[])`, [buckets]);
+    await pool.query(`DELETE FROM auth_throttle WHERE bucket = ANY($1::text[])`, [keys]);
   } catch (error) {
     console.error("  [PostgreSQL] 清除限流记录失败：", error.message);
   }
@@ -805,7 +813,7 @@ async function handleLogin(req, res, account) {
   }
 
   const ip = clientAddress(req);
-  const buckets = [`ip:${ip}`];
+  const buckets = [{ key: `ip:${ip}`, max: RATE_MAX_FAILURES }];
   if (await throttleBlocked(buckets)) {
     redirect(res, "/login?error=slow", 303);
     return;
@@ -822,7 +830,7 @@ async function handleLogin(req, res, account) {
   const form = new URLSearchParams(body);
   const username = normalizeUsername(form.get("username"));
   const password = form.get("password") || "";
-  if (username) buckets.push(`user:${username}`);
+  if (username) buckets.push({ key: `user:${username}`, max: RATE_ACCOUNT_FAILURES });
 
   if (await throttleBlocked(buckets)) {
     redirect(res, "/login?error=slow", 303);
