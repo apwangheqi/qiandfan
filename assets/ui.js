@@ -63,18 +63,26 @@ export async function initAuthBadge() {
       element.title = `已登录：${user.username}`;
     });
 
-    if (user.role === "owner") {
+    const isOwner = user.role === "owner";
+    const canBackend = isOwner || user.admin === true;
+
+    if (canBackend) {
       document.querySelectorAll("[data-owner-only]").forEach((element) => {
         element.hidden = false;
       });
-      document.querySelectorAll('a[href*="workshop"], a[href*="admin"]').forEach((element) => {
+      document.querySelectorAll('a[href*="admin"]').forEach((element) => {
         element.hidden = false;
       });
     } else {
-      document.querySelectorAll('a[href*="workshop"], a[href*="admin"]').forEach((element) => {
+      document.querySelectorAll('a[href*="admin"]').forEach((element) => {
         element.hidden = true;
       });
     }
+
+    // 管家页与工坊永远只给 qi / fan
+    document.querySelectorAll('a[href*="workshop"]').forEach((element) => {
+      element.hidden = !isOwner;
+    });
 
     const makeLink = () => {
       const link = document.createElement("a");
