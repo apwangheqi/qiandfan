@@ -32,6 +32,15 @@ services:
         sync: false
       - key: DATABASE_URL
         sync: false
+      # 意象观测站：文本转译与显影
+      - key: DEEPSEEK_API_KEY
+        sync: false
+      - key: ARK_API_KEY
+        sync: false
+      - key: ARK_IMAGE_MODEL
+        value: doubao-seedream-5-5-261028
+      - key: ARK_IMAGE_SIZE
+        value: "2K"
       - key: AUTH_SESSION_DAYS
         value: "7"
       - key: HOST

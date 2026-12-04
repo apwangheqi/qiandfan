@@ -11,7 +11,9 @@
       "工具"
     ],
     "order": 1,
-    "added": null
+    "added": null,
+    "private": false,
+    "dynamic": false
   },
   {
     "id": "notes",
@@ -25,7 +27,9 @@
       "工具"
     ],
     "order": 2,
-    "added": null
+    "added": null,
+    "private": false,
+    "dynamic": false
   },
   {
     "id": "food",
@@ -39,7 +43,26 @@
       "生活"
     ],
     "order": 3,
-    "added": null
+    "added": null,
+    "private": false,
+    "dynamic": false
+  },
+  {
+    "id": "observation",
+    "name": "意象观测站",
+    "description": "让美学成为美学。把一段文字译成视觉气质、意象落点与配图提示词，再交给图像模型显影。",
+    "icon": "◐",
+    "tone": "sage",
+    "category": "美学",
+    "tags": [
+      "美学",
+      "视觉",
+      "配图"
+    ],
+    "order": 3,
+    "added": null,
+    "private": false,
+    "dynamic": true
   },
   {
     "id": "ambience",
@@ -53,6 +76,75 @@
       "专注"
     ],
     "order": 4,
-    "added": null
+    "added": null,
+    "private": false,
+    "dynamic": false
+  },
+  {
+    "id": "coldwar",
+    "name": "冷战ing",
+    "description": "吵完架，话都堵在喉咙里。先把它们封进信封，等和好那天一起打开。",
+    "icon": "❄️",
+    "tone": "sky",
+    "category": "关系",
+    "tags": [
+      "关系",
+      "记录"
+    ],
+    "order": 5,
+    "added": null,
+    "private": false,
+    "dynamic": false
+  },
+  {
+    "id": "warm-letter",
+    "name": "余温信箱",
+    "description": "把舍不得的证据留下来：约定、时光碎片、还有平时不许拆的信。",
+    "icon": "💌",
+    "tone": "clay",
+    "category": "关系",
+    "tags": [
+      "私密",
+      "两人共用",
+      "需要密码"
+    ],
+    "order": 6,
+    "added": null,
+    "private": false,
+    "dynamic": false
+  },
+  {
+    "id": "ledger",
+    "name": "离线做账台",
+    "description": "录入凭证后生成三栏式、数量金额式、多栏式明细账；数据不落库，导出文件后由你自行保存。",
+    "icon": "🧾",
+    "tone": "sage",
+    "category": "工具",
+    "tags": [
+      "会计",
+      "账簿",
+      "离线"
+    ],
+    "order": 7,
+    "added": null,
+    "private": false,
+    "dynamic": false
+  },
+  {
+    "id": "material",
+    "name": "材料实用工具",
+    "description": "面向材料工程课程与实验的离线工具包：强度硬度、金相颗粒统计、正交试验、成分计算、误差分析和报告记录。",
+    "icon": "🔬",
+    "tone": "sky",
+    "category": "工具",
+    "tags": [
+      "材料",
+      "实验",
+      "工程"
+    ],
+    "order": 8,
+    "added": null,
+    "private": false,
+    "dynamic": false
   }
 ]
