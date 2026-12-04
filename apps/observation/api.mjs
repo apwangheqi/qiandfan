@@ -1,7 +1,7 @@
 // ---------------------------------------------------------------------------
 // 意象观测站 · 后端
 // 文字 → 美学转译（DeepSeek）→ 显影（ARK Seedream）→ 记录（Neon）
-// 封面不写死，由同一套美学底层逻辑现场生成整屏 HTML。
+// 封面是写死的一版设计，这里只管转译、显影与记录。
 // ---------------------------------------------------------------------------
 
 const DEEPSEEK_BASE = String(process.env.DEEPSEEK_BASE_URL || "https://api.deepseek.com").replace(/\/+$/, "");
@@ -66,19 +66,6 @@ const TRANSLATE_INSTRUCTION = `把用户给的这段文字译成视觉意象。
 }
 
 palette 给 3 到 4 个颜色。imagery 给 3 条。`;
-
-const COVER_INSTRUCTION = `为这个站点设计一版整屏封面。
-
-只输出一段完整的 HTML（含内联 <style>），不要 markdown 围栏，不要解释。要求：
-1. 整屏 100vh，单一纸感底色，不要容器卡片、不要多层嵌套、不要圆角面板堆叠、不要大色块渐变、不要 emoji、不要图标库。
-2. 唯一的文字：主标题「意象观测站」，副题「——让美学成为美学」缩进另起。字号对比要极大，宋体或衬线，字距舒展。
-3. 意境优先：靠留白、靠极细的线、靠一处极淡的晕染或颗粒质感说话。可以有一条从标题延伸出去的细线、一个几乎看不见的坐标、一处偏置的空白。要像一张安静的纸，而不是一个登录页。
-4. 只用 CSS 做极克制的动效（缓慢的呼吸、线的延伸），总时长不超过 4 秒，循环要轻。
-5. 不引用任何外部资源（不加载字体、图片、脚本），不写 <script>，不用 position:fixed 以外的大面积遮罩。
-6. 正文区域保持半透明之外的空，让用户想往下滚。右下角可有一处极淡的"向下"暗示，用线不用字。
-7. 移动端也要成立：窄屏下标题不断行错位。
-
-配色只在纸色、墨色、一处极低饱和的辅助色之间取舍。让人第一眼觉得安静，第二眼觉得讲究。`;
 
 function json(res, status, value) {
   const body = `${JSON.stringify(value)}\n`;
@@ -318,68 +305,6 @@ async function renderImage(prompt) {
 // ---------------------------------------------------------------------------
 // handlers
 // ---------------------------------------------------------------------------
-async function handleCover(req, res, ctx) {
-  if (req.method !== "POST") return methodNotAllowed(res, "POST");
-  const body = await readJsonBody(req).catch((error) => {
-    json(res, error.status || 400, { ok: false, error: error.message });
-    return null;
-  });
-  if (body === null) return;
-
-  const brief = cleanLine(body.brief, 300);
-  const force = body.force === true;
-
-  if (!force) {
-    try {
-      const saved = await ctx.pool.query(
-        `SELECT html, created_at FROM observation_covers
-          WHERE username = $1
-          ORDER BY id DESC LIMIT 1`,
-        [ownerName(ctx.account)]
-      );
-      if (saved.rows[0] && saved.rows[0].html) {
-        json(res, 200, { ok: true, html: saved.rows[0].html, cached: true });
-        return;
-      }
-    } catch {
-      // 表还没建好时直接生成，不阻塞
-    }
-  }
-
-  const messages = [
-    { role: "system", content: `${AESTHETIC_IDENTITY}\n\n${COVER_INSTRUCTION}` },
-    { role: "user", content: brief ? `这次的额外要求：${brief}` : "按你的判断来。" },
-  ];
-
-  let html = "";
-  try {
-    html = await callDeepSeek(messages, { temperature: 1.0, maxTokens: 3000, timeout: 90_000 });
-  } catch (error) {
-    json(res, error.status || 502, { ok: false, error: error.message });
-    return;
-  }
-
-  html = html
-    .replace(/^\s*```(?:html)?/i, "")
-    .replace(/```\s*$/, "")
-    .trim();
-  if (!/<\w+/.test(html)) {
-    json(res, 502, { ok: false, error: "封面没有生成成页面。" });
-    return;
-  }
-
-  try {
-    await ctx.pool.query(
-      `INSERT INTO observation_covers (username, brief, html) VALUES ($1, $2, $3)`,
-      [ownerName(ctx.account), brief, html]
-    );
-  } catch (error) {
-    console.error("  [observation] 封面存档失败：", error.message);
-  }
-
-  json(res, 200, { ok: true, html, cached: false });
-}
-
 async function handleTranslate(req, res, ctx) {
   if (req.method !== "POST") return methodNotAllowed(res, "POST");
   const body = await readJsonBody(req).catch((error) => {
@@ -557,7 +482,6 @@ export async function handleApi(req, res, ctx) {
 
   try {
     if (action === "status") return await handleStatus(req, res, ctx);
-    if (action === "cover") return await handleCover(req, res, ctx);
     if (action === "translate") return await handleTranslate(req, res, ctx);
     if (action === "render") return await handleRender(req, res, ctx);
     if (action === "history") return await handleHistory(req, res, ctx);

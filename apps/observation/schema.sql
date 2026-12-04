@@ -13,14 +13,3 @@ CREATE TABLE IF NOT EXISTS observation_records (
 
 CREATE INDEX IF NOT EXISTS observation_records_user_idx
   ON observation_records (username, id DESC);
-
-CREATE TABLE IF NOT EXISTS observation_covers (
-  id SERIAL PRIMARY KEY,
-  username TEXT NOT NULL,
-  brief TEXT,
-  html TEXT NOT NULL,
-  created_at TIMESTAMPTZ DEFAULT now()
-);
-
-CREATE INDEX IF NOT EXISTS observation_covers_user_idx
-  ON observation_covers (username, id DESC);
