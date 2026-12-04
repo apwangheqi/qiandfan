@@ -432,7 +432,7 @@ const MIME = {
 // 全站默认安全头：防嵌套、禁嗅探、收窄 referrer、限 CSP。
 const SECURITY_HEADERS = {
   "X-Content-Type-Options": "nosniff",
-  "X-Frame-Options": "DENY",
+  "X-Frame-Options": "SAMEORIGIN",
   "Referrer-Policy": "no-referrer",
   "Cross-Origin-Opener-Policy": "same-origin",
   "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
@@ -442,7 +442,7 @@ const SECURITY_HEADERS = {
     "style-src 'self' 'unsafe-inline'",
     "script-src 'self' 'unsafe-inline'",
     "connect-src 'self'",
-    "frame-ancestors 'none'",
+    "frame-ancestors 'self'",
     "base-uri 'self'",
     "form-action 'self'",
   ].join("; "),
@@ -2512,18 +2512,6 @@ async function handleRequest(req, res) {
 
     if (pathname === "/healthz") {
       sendJson(res, 200, { ok: true, service: "yiyu-studio" }, method);
-      return;
-    }
-
-    // 临时诊断：只回显请求头，定位代理对 Host 的改写，确认后移除。
-    if (pathname === "/_diag/headers") {
-      sendJson(res, 200, {
-        host: req.headers.host || null,
-        "x-forwarded-host": req.headers["x-forwarded-host"] || null,
-        "x-forwarded-proto": req.headers["x-forwarded-proto"] || null,
-        origin: req.headers.origin || null,
-        "cf-visitor": req.headers["cf-visitor"] || null,
-      }, method);
       return;
     }
 
