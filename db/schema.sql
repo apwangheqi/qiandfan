@@ -7,8 +7,12 @@ CREATE TABLE IF NOT EXISTS site_users (
   username TEXT UNIQUE NOT NULL,
   password_hash TEXT NOT NULL,
   is_admin BOOLEAN DEFAULT false,
+  tier TEXT NOT NULL DEFAULT 'visitor',
   created_at TIMESTAMP DEFAULT now()
 );
+
+-- 三档临时账号：admin 可进后台 / friend 可看全部小程序 / visitor 走访客规则
+ALTER TABLE site_users ADD COLUMN IF NOT EXISTS tier TEXT NOT NULL DEFAULT 'visitor';
 
 -- 冷战ing · 冷战会话与信封
 -- 冷战进行中时，信封内容不返回给前端；和好后才一起打开。
