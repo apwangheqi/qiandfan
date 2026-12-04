@@ -94,7 +94,7 @@ function showError(message) {
   grid.innerHTML = `
     <div class="apps-empty">
       <p>${escapeHtml(message)}</p>
-      <p style="margin-top:10px;font-size:12px">直接刷新一下，或者去 <a href="./workshop.html" style="color:var(--accent)">工坊</a> 看看怎么添加。</p>
+      <p style="margin-top:10px;font-size:12px">直接刷新一下，或者去 <a href="./workshop.html" style="color:var(--accent)">管家</a> 那里说说想法。</p>
     </div>
   `;
 }
