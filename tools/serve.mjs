@@ -138,9 +138,27 @@ for (const seed of rootSeeds) {
 
 const DUMMY_BCRYPT_HASH = bcrypt.hashSync(crypto.randomBytes(18).toString("hex"), BCRYPT_ROUNDS);
 
-// 只有环境变量里的两个初始账号（qi / fan）算管理员；临时账号永远进不了后台。
-function isAdmin(account) {
+// 三档临时账号：admin 可进后台操作 / friend 可看全部小程序 / visitor 走访客规则
+const ACCOUNT_TIERS = ["admin", "friend", "visitor"];
+const TIER_LABELS = { admin: "管理员", friend: "朋友", visitor: "访客" };
+
+function isRoot(account) {
   return Boolean(account && account.role === "owner" && account.kind === "root");
+}
+
+function accountTier(account) {
+  if (isRoot(account)) return "admin";
+  const tier = account && account.tier;
+  return ACCOUNT_TIERS.includes(tier) ? tier : "visitor";
+}
+
+// 后台操作权：qi / fan，以及被授予「管理员」档的临时账号
+function isAdmin(account) {
+  return Boolean(account) && accountTier(account) === "admin";
+}
+
+function isFriend(account) {
+  return accountTier(account) === "friend";
 }
 
 function requireAdmin(req, res, account) {
@@ -149,6 +167,19 @@ function requireAdmin(req, res, account) {
     return false;
   }
   if (!isAdmin(account)) {
+    sendJson(res, 403, { ok: false, error: "这扇门只给 qi 和 fan。" }, req.method);
+    return false;
+  }
+  return true;
+}
+
+// 管家与工坊永远只给 qi / fan，临时账号即使是管理员档也进不来
+function requireRoot(req, res, account) {
+  if (!account) {
+    sendJson(res, 401, { ok: false, error: "请先登录。" }, req.method);
+    return false;
+  }
+  if (!isRoot(account)) {
     sendJson(res, 403, { ok: false, error: "这扇门只给 qi 和 fan。" }, req.method);
     return false;
   }
@@ -178,8 +209,11 @@ CREATE TABLE IF NOT EXISTS site_users (
   username TEXT UNIQUE NOT NULL,
   password_hash TEXT NOT NULL,
   is_admin BOOLEAN DEFAULT false,
+  tier TEXT NOT NULL DEFAULT 'visitor',
   created_at TIMESTAMP DEFAULT now()
 );
+
+ALTER TABLE site_users ADD COLUMN IF NOT EXISTS tier TEXT NOT NULL DEFAULT 'visitor';
 
 CREATE TABLE IF NOT EXISTS coldwar_sessions (
   id SERIAL PRIMARY KEY,
@@ -291,16 +325,18 @@ async function saveVisitorLevel(level) {
 }
 
 function visitorCanUseApps(account) {
-  return isAdmin(account) || visitorLevel === "tools" || visitorLevel === "all";
+  if (isAdmin(account) || isFriend(account)) return true;
+  return visitorLevel === "tools" || visitorLevel === "all";
 }
 
 function visitorCanSeeAll(account) {
-  return isAdmin(account) || visitorLevel === "all";
+  if (isAdmin(account) || isFriend(account)) return true;
+  return visitorLevel === "all";
 }
 
 async function findTempUser(username) {
   const result = await pool.query(
-    `SELECT id, username, password_hash, created_at
+    `SELECT id, username, password_hash, tier, created_at
        FROM site_users
       WHERE username = $1 AND is_admin = false
       LIMIT 1`,
@@ -311,7 +347,7 @@ async function findTempUser(username) {
 
 async function findTempUserById(id) {
   const result = await pool.query(
-    `SELECT id, username, created_at
+    `SELECT id, username, tier, created_at
        FROM site_users
       WHERE id = $1 AND is_admin = false
       LIMIT 1`,
@@ -322,7 +358,7 @@ async function findTempUserById(id) {
 
 async function listTempUsers() {
   const result = await pool.query(
-    `SELECT id, username, created_at
+    `SELECT id, username, tier, created_at
        FROM site_users
       WHERE is_admin = false
       ORDER BY created_at DESC, id DESC`
@@ -332,6 +368,8 @@ async function listTempUsers() {
     username: row.username,
     role: "temp",
     kind: "temp",
+    tier: ACCOUNT_TIERS.includes(row.tier) ? row.tier : "visitor",
+    tierLabel: TIER_LABELS[ACCOUNT_TIERS.includes(row.tier) ? row.tier : "visitor"],
     createdAt: row.created_at ? new Date(row.created_at).toISOString() : null,
   }));
 }
@@ -342,6 +380,8 @@ async function listAdminUsers() {
       username: account.username,
       role: "owner",
       kind: "root",
+      tier: "admin",
+      tierLabel: TIER_LABELS.admin,
       createdAt: null,
     })),
     temporary: await listTempUsers(),
@@ -638,6 +678,7 @@ async function readSession(req) {
       username: row.username,
       role: "temp",
       kind: "temp",
+      tier: ACCOUNT_TIERS.includes(row.tier) ? row.tier : "visitor",
       id: `temp:${row.id}`,
     };
   }
@@ -680,6 +721,7 @@ async function authenticate(username, password) {
     username: temp.username,
     role: "temp",
     kind: "temp",
+    tier: ACCOUNT_TIERS.includes(temp.tier) ? temp.tier : "visitor",
     id: `temp:${temp.id}`,
   };
 }
@@ -778,10 +820,11 @@ async function handleAdminUsers(req, res, account) {
 
     try {
       const passwordHash = bcrypt.hashSync(password, BCRYPT_ROUNDS);
+      const tier = ACCOUNT_TIERS.includes(body.tier) ? body.tier : "visitor";
       await pool.query(
-        `INSERT INTO site_users (username, password_hash, is_admin)
-         VALUES ($1, $2, false)`,
-        [username, passwordHash]
+        `INSERT INTO site_users (username, password_hash, is_admin, tier)
+         VALUES ($1, $2, false, $3)`,
+        [username, passwordHash, tier]
       );
       sendJson(res, 201, { ok: true, users: await listAdminUsers() }, req.method);
     } catch (error) {
@@ -790,6 +833,49 @@ async function handleAdminUsers(req, res, account) {
         return;
       }
       console.error("  [PostgreSQL] 创建账号失败：", error.message);
+      sendJson(res, 500, { ok: false, error: "数据库暂时不可用。" }, req.method);
+    }
+    return;
+  }
+
+  if (req.method === "PUT" || req.method === "PATCH") {
+    let body;
+    try {
+      body = await readJson(req);
+    } catch (error) {
+      sendJson(res, error.status || 400, { ok: false, error: error.message }, req.method);
+      return;
+    }
+
+    const username = normalizeUsername(body.username);
+    const tier = String(body.tier || "");
+
+    if (rootAccounts.has(username)) {
+      sendJson(res, 400, { ok: false, error: "初始账号的权限不可修改。" }, req.method);
+      return;
+    }
+    if (!ACCOUNT_TIERS.includes(tier)) {
+      sendJson(res, 400, { ok: false, error: "档位只能是 admin、friend 或 visitor。" }, req.method);
+      return;
+    }
+
+    try {
+      const result = await pool.query(
+        `UPDATE site_users
+            SET tier = $2
+          WHERE username = $1 AND is_admin = false
+          RETURNING id`,
+        [username, tier]
+      );
+
+      if (result.rowCount === 0) {
+        sendJson(res, 404, { ok: false, error: "没有这个临时账号。" }, req.method);
+        return;
+      }
+
+      sendJson(res, 200, { ok: true, users: await listAdminUsers() }, req.method);
+    } catch (error) {
+      console.error("  [PostgreSQL] 修改档位失败：", error.message);
       sendJson(res, 500, { ok: false, error: "数据库暂时不可用。" }, req.method);
     }
     return;
@@ -1372,6 +1458,8 @@ async function callDeepSeekButler(messages) {
       body: JSON.stringify({
         model: DEEPSEEK_MODEL,
         messages,
+        thinking: { type: "enabled" },
+        reasoning_effort: "high",
         temperature: 0.7,
         max_tokens: 1200,
         stream: false
@@ -1404,12 +1492,12 @@ async function callDeepSeekButler(messages) {
 }
 
 async function handleButlerStatus(req, res, account) {
-  if (!requireAdmin(req, res, account)) return;
+  if (!requireRoot(req, res, account)) return;
   sendJson(res, 200, { ok: true, configured: butlerConfigured(), model: DEEPSEEK_MODEL }, req.method);
 }
 
 async function handleButlerChat(req, res, account) {
-  if (!requireAdmin(req, res, account)) return;
+  if (!requireRoot(req, res, account)) return;
   if (req.method !== "POST") {
     res.writeHead(405, { Allow: "POST", "Content-Type": "text/plain; charset=utf-8" });
     res.end("Method not allowed");
@@ -2208,7 +2296,16 @@ async function handleRequest(req, res) {
         res,
         200,
         account
-          ? { authenticated: true, user: { username: account.username, role: account.role } }
+          ? {
+              authenticated: true,
+              user: {
+                username: account.username,
+                role: account.role,
+                tier: accountTier(account),
+                admin: isAdmin(account),
+                root: isRoot(account),
+              },
+            }
           : { authenticated: false, user: null },
         method
       );
@@ -2284,7 +2381,7 @@ async function handleRequest(req, res) {
     }
 
     if (pathname === "/workshop" || pathname === "/workshop.html") {
-      if (!isAdmin(account)) {
+      if (!isRoot(account)) {
         forbidden(res, method);
         return;
       }
@@ -2294,7 +2391,7 @@ async function handleRequest(req, res) {
     }
 
     if (pathname === "/assets/workshop.js") {
-      if (!isAdmin(account)) {
+      if (!isRoot(account)) {
         forbidden(res, method);
         return;
       }
