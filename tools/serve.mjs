@@ -2381,6 +2381,7 @@ async function handleRequest(req, res) {
     const account = await readSession(req);
 
     // 写操作同源校验：带 Origin 的跨站请求一律拒绝（无 Origin 的 curl 等放行）。
+    // 背后有代理时原始域名在 x-forwarded-host 里，Host 可能被改成内部主机，优先取前者。
     if (!["GET", "HEAD", "OPTIONS"].includes(method)) {
       const origin = req.headers.origin;
       if (origin) {
@@ -2390,7 +2391,16 @@ async function handleRequest(req, res) {
         } catch (error) {
           originHost = "invalid";
         }
-        if (originHost !== (req.headers.host || "")) {
+        const forwardedHost = String(req.headers["x-forwarded-host"] || "").split(",")[0].trim();
+        const rawHost = req.headers.host || "";
+        let externalHost = "";
+        try {
+          externalHost = EXTERNAL_URL ? new URL(EXTERNAL_URL).host : "";
+        } catch (error) {
+          externalHost = "";
+        }
+        const allowedHosts = new Set([forwardedHost, rawHost, externalHost].filter(Boolean));
+        if (!allowedHosts.has(originHost)) {
           sendJson(res, 403, { ok: false, error: "跨站请求被拒绝。" }, method);
           return;
         }
@@ -2500,6 +2510,18 @@ async function handleRequest(req, res) {
 
     if (pathname === "/healthz") {
       sendJson(res, 200, { ok: true, service: "yiyu-studio" }, method);
+      return;
+    }
+
+    // 临时诊断：只回显请求头，定位代理对 Host 的改写，确认后移除。
+    if (pathname === "/_diag/headers") {
+      sendJson(res, 200, {
+        host: req.headers.host || null,
+        "x-forwarded-host": req.headers["x-forwarded-host"] || null,
+        "x-forwarded-proto": req.headers["x-forwarded-proto"] || null,
+        origin: req.headers.origin || null,
+        "cf-visitor": req.headers["cf-visitor"] || null,
+      }, method);
       return;
     }
 
