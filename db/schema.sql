@@ -65,3 +65,13 @@ CREATE TABLE IF NOT EXISTS warm_state (
   frozen_at TIMESTAMPTZ,
   frozen_by TEXT
 );
+
+CREATE TABLE IF NOT EXISTS admin_uploads (
+  id SERIAL PRIMARY KEY,
+  app_id TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  file_count INTEGER NOT NULL,
+  manifest JSONB,
+  note TEXT,
+  created_at TIMESTAMPTZ DEFAULT now()
+);
