@@ -28,6 +28,7 @@ const TRUST_PROXY =
 const EXTERNAL_URL = String(process.env.RENDER_EXTERNAL_URL || "").replace(/\/+$/, "");
 
 const SESSION_COOKIE = "yiyu_session";
+const CSRF_COOKIE = "yiyu_csrf";
 const SESSION_DAYS = Math.min(30, Math.max(1, Number(process.env.AUTH_SESSION_DAYS) || 7));
 const SESSION_TTL_MS = SESSION_DAYS * 24 * 60 * 60 * 1000;
 const BCRYPT_ROUNDS = 10;
@@ -475,7 +476,8 @@ function redirect(res, location, status = 302, cookie = null) {
     "Cache-Control": "no-store",
     "Content-Length": "0",
   };
-  if (cookie) headers["Set-Cookie"] = cookie;
+  if (Array.isArray(cookie) && cookie.length) headers["Set-Cookie"] = cookie;
+  else if (cookie) headers["Set-Cookie"] = cookie;
   res.writeHead(status, headers);
   res.end();
 }
@@ -922,7 +924,7 @@ async function readSession(req) {
   if (payload.r === "owner") {
     const rootAccount = rootAccounts.get(normalizeUsername(payload.u));
     if (!rootAccount || rootAccount.id !== payload.i) return null;
-    return rootAccount;
+    return { ...rootAccount, sid: payload.sid };
   }
 
   if (payload.r === "temp") {
@@ -941,23 +943,81 @@ async function readSession(req) {
       kind: "temp",
       tier: ACCOUNT_TIERS.includes(row.tier) ? row.tier : "visitor",
       id: `temp:${row.id}`,
+      sid: payload.sid,
     };
   }
 
   return null;
 }
 
-function sessionCookie(req, token, maxAgeSeconds) {
+function cookieSecure(req) {
   const forwarded = String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim();
-  const secure = process.env.SITE_SECURE_COOKIE === "1" || IS_RENDER || forwarded === "https";
+  return process.env.SITE_SECURE_COOKIE === "1" || IS_RENDER || forwarded === "https";
+}
+
+function sessionCookie(req, token, maxAgeSeconds) {
   return `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}${
-    secure ? "; Secure" : ""
+    cookieSecure(req) ? "; Secure" : ""
   }`;
 }
 
 function clearSessionCookie(req) {
   return sessionCookie(req, "", 0);
 }
+
+function csrfForSid(sid) {
+  return crypto.createHmac("sha256", `${SESSION_SECRET}:csrf`).update(String(sid)).digest("base64url");
+}
+
+function randomCsrfNonce() {
+  return crypto.randomBytes(24).toString("base64url");
+}
+
+function csrfCookie(req, token, maxAgeSeconds) {
+  return `${CSRF_COOKIE}=${encodeURIComponent(token)}; Path=/; SameSite=Lax; Max-Age=${maxAgeSeconds}${
+    cookieSecure(req) ? "; Secure" : ""
+  }`;
+}
+
+function clearCsrfCookie(req) {
+  return csrfCookie(req, "", 0);
+}
+
+function timingSafeEqualStr(a, b) {
+  const left = Buffer.from(String(a || ""), "utf8");
+  const right = Buffer.from(String(b || ""), "utf8");
+  return left.length === right.length && crypto.timingSafeEqual(left, right);
+}
+
+// 已登录写操作：请求头里的 X-CSRF-Token 必须与会话绑定的 token 一致，cookie 同值。
+function sessionCsrfValid(req, account) {
+  if (!account || !account.sid) return false;
+  const expected = csrfForSid(account.sid);
+  const header = String(req.headers["x-csrf-token"] || "");
+  const cookie = parseCookies(req.headers.cookie)[CSRF_COOKIE] || "";
+  return timingSafeEqualStr(header, expected) && timingSafeEqualStr(cookie, expected);
+}
+
+// 下发到每个 HTML 页面的引导脚本：读 yiyu_csrf cookie，自动给同源写请求补头。
+const CSRF_BOOTSTRAP = `<script>
+(function(){
+  function readCsrf(){var m=/yiyu_csrf=([^;]+)/.exec(document.cookie);return m?decodeURIComponent(m[1]):""}
+  var _f=window.fetch;
+  if(typeof _f!=="function")return;
+  window.fetch=function(input,init){
+    init=init||{};
+    var method=String(init.method||(input&&input.method)||"GET").toUpperCase();
+    if(["GET","HEAD","OPTIONS"].indexOf(method)<0){
+      var token=readCsrf();
+      if(token){
+        init.headers=new Headers(init.headers||{});
+        if(!init.headers.has("X-CSRF-Token"))init.headers.set("X-CSRF-Token",token);
+      }
+    }
+    return _f(input,init);
+  };
+})();
+</script>`;
 
 // ---------------------------------------------------------------------------
 // Authentication
@@ -1011,6 +1071,16 @@ async function handleLogin(req, res, account) {
   const form = new URLSearchParams(body);
   const username = normalizeUsername(form.get("username"));
   const password = form.get("password") || "";
+
+  // 登录是唯一的匿名写操作：双提交校验，cookie 与表单隐藏域一致才放行，
+  // 挡住把受害者登进攻击者临时账号的登录 CSRF。
+  const cookieCsrf = parseCookies(req.headers.cookie)[CSRF_COOKIE] || "";
+  const fieldCsrf = form.get("csrf") || "";
+  if (!cookieCsrf || !timingSafeEqualStr(cookieCsrf, fieldCsrf)) {
+    redirect(res, "/login?error=csrf", 303);
+    return;
+  }
+
   if (username) buckets.push({ key: `user:${username}`, max: RATE_ACCOUNT_FAILURES });
 
   if (await throttleBlocked(buckets)) {
@@ -1044,7 +1114,11 @@ async function handleLogin(req, res, account) {
   await clearThrottle(buckets);
   const sid = await registerSession(authenticated);
   const token = createSessionToken(authenticated, sid);
-  redirect(res, "/dashboard", 303, sessionCookie(req, token, Math.floor(SESSION_TTL_MS / 1000)));
+  const maxAge = Math.floor(SESSION_TTL_MS / 1000);
+  redirect(res, "/dashboard", 303, [
+    sessionCookie(req, token, maxAge),
+    csrfCookie(req, csrfForSid(sid), maxAge),
+  ]);
 }
 
 // ---------------------------------------------------------------------------
@@ -1212,7 +1286,7 @@ async function serveAppsJson(res, method, account) {
   send(res, 200, "application/json; charset=utf-8", `${JSON.stringify(visible, null, 2)}\n`, method);
 }
 
-async function serveFile(req, res, pathname, account) {
+async function serveFile(req, res, pathname, account, extraHeaders = {}) {
   const method = req.method || "GET";
   let decoded;
 
@@ -1296,11 +1370,23 @@ async function serveFile(req, res, pathname, account) {
 
   const type = MIME[path.extname(filePath).toLowerCase()] || "application/octet-stream";
   const isLoginPage = path.basename(filePath) === "login.html";
+  const isHtml = type.startsWith("text/html");
+
+  let bodyBuffer = null;
+  if (isHtml) {
+    const source = await readFile(filePath, "utf8");
+    const injected = source.includes("</head>")
+      ? source.replace(/<\/head>/i, `${CSRF_BOOTSTRAP}\n</head>`)
+      : `${CSRF_BOOTSTRAP}\n${source}`;
+    bodyBuffer = Buffer.from(injected, "utf8");
+  }
+
   const headers = {
     ...SECURITY_HEADERS,
     "Content-Type": type,
-    "Content-Length": info.size,
+    "Content-Length": bodyBuffer ? bodyBuffer.length : info.size,
     "Cache-Control": "no-store",
+    ...extraHeaders,
   };
 
   if (isLoginPage) {
@@ -1312,6 +1398,11 @@ async function serveFile(req, res, pathname, account) {
 
   if (method === "HEAD") {
     res.end();
+    return;
+  }
+
+  if (bodyBuffer) {
+    res.end(bodyBuffer);
     return;
   }
 
@@ -2485,12 +2576,33 @@ async function handleRequest(req, res) {
 
     const account = await readSession(req);
 
-    // 写操作同源校验：带 Origin 的跨站请求一律拒绝（无 Origin 的 curl 等放行）。
-    // 背后有代理时原始域名在 x-forwarded-host 里，Host 可能被改成内部主机，优先取前者。
+    // 老会话兼容：上线前已登录、还没带 CSRF cookie 的，补发一枚会话绑定的 token。
+    if (account && account.sid) {
+      const existingCsrf = parseCookies(req.headers.cookie)[CSRF_COOKIE];
+      if (!existingCsrf) {
+        res.append("Set-Cookie", csrfCookie(req, csrfForSid(account.sid), Math.floor(SESSION_TTL_MS / 1000)));
+      }
+    }
+
     if (!["GET", "HEAD", "OPTIONS"].includes(method)) {
-      const origin = req.headers.origin;
-      // Origin 缺失或为 null（部分内置浏览器/网页视图如此）放行：跨站请求带不上
-      // SameSite=Lax 的会话 Cookie，真正的拦截在鉴权层，这里只挡明确的第三方来源。
+      // 第二层：浏览器明确标注的跨站请求直接拒绝。
+      const fetchSite = String(req.headers["sec-fetch-site"] || "").toLowerCase();
+      if (fetchSite === "cross-site") {
+        sendJson(res, 403, { ok: false, error: "跨站请求被拒绝。" }, method);
+        return;
+      }
+
+      // 同源白名单：只认外部固定域名（本地开发取 Host），不再信任客户端传入的 X-Forwarded-Host。
+      let externalHost = "";
+      try {
+        externalHost = EXTERNAL_URL ? new URL(EXTERNAL_URL).host : "";
+      } catch (error) {
+        externalHost = "";
+      }
+      const allowedHosts = new Set([externalHost].filter(Boolean));
+      if (!IS_RENDER) allowedHosts.add(req.headers.host || "");
+
+      const origin = String(req.headers.origin || "");
       if (origin && origin !== "null") {
         let originHost = "";
         try {
@@ -2498,19 +2610,18 @@ async function handleRequest(req, res) {
         } catch (error) {
           originHost = "invalid";
         }
-        const forwardedHost = String(req.headers["x-forwarded-host"] || "").split(",")[0].trim();
-        const rawHost = req.headers.host || "";
-        let externalHost = "";
-        try {
-          externalHost = EXTERNAL_URL ? new URL(EXTERNAL_URL).host : "";
-        } catch (error) {
-          externalHost = "";
-        }
-        const allowedHosts = new Set([forwardedHost, rawHost, externalHost].filter(Boolean));
         if (!allowedHosts.has(originHost)) {
           sendJson(res, 403, { ok: false, error: "跨站请求被拒绝。" }, method);
           return;
         }
+      }
+
+      // CSRF：已登录写操作必须带与会话绑定的 X-CSRF-Token；匿名写操作（/login）
+      // 在处理器内做双提交校验。Origin: null 的 WebView 请求同样走这道校验，
+      // 不带有效 token 一律拒绝。
+      if (account && !sessionCsrfValid(req, account)) {
+        sendJson(res, 403, { ok: false, error: "请求已失效，请刷新后重试。" }, method);
+        return;
       }
     }
 
@@ -2642,8 +2753,17 @@ async function handleRequest(req, res) {
     }
 
     if (pathname === "/logout") {
+      if (method !== "POST") {
+        res.writeHead(405, { Allow: "POST", "Content-Type": "text/plain; charset=utf-8" });
+        res.end("Method not allowed");
+        return;
+      }
+      if (account && !sessionCsrfValid(req, account)) {
+        sendJson(res, 403, { ok: false, error: "请求已失效，请刷新后重试。" }, method);
+        return;
+      }
       await revokeSession(peekSessionSid(req));
-      redirect(res, "/login", 302, clearSessionCookie(req));
+      redirect(res, "/login", 302, [clearSessionCookie(req), clearCsrfCookie(req)]);
       return;
     }
 
@@ -2660,7 +2780,14 @@ async function handleRequest(req, res) {
 
     if (pathname === "/login") {
       if (account) redirect(res, "/dashboard");
-      else await serveFile(req, res, "/login.html");
+      else {
+        const cookies = parseCookies(req.headers.cookie);
+        const extra = {};
+        if (!cookies[CSRF_COOKIE]) {
+          extra["Set-Cookie"] = csrfCookie(req, randomCsrfNonce(), Math.floor(SESSION_TTL_MS / 1000));
+        }
+        await serveFile(req, res, "/login.html", account, extra);
+      }
       return;
     }
 

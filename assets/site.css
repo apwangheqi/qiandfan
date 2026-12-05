@@ -1518,6 +1518,10 @@ p {
   font-size: 9px;
   letter-spacing: 0.06em;
   opacity: 0.75;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
   transition: color 0.2s, opacity 0.2s;
 }
 

@@ -85,11 +85,19 @@ export async function initAuthBadge() {
     });
 
     const makeLink = () => {
-      const link = document.createElement("a");
+      const link = document.createElement("button");
       link.className = "auth-logout";
-      link.href = "/logout";
+      link.type = "button";
       link.textContent = "退出";
       link.title = `退出 ${user.username} 的登录`;
+      link.addEventListener("click", async () => {
+        try {
+          await fetch("/logout", { method: "POST", cache: "no-store" });
+        } catch (error) {
+          /* 网络失败也继续跳到登录页 */
+        }
+        window.location.href = "/login";
+      });
       return link;
     };
 

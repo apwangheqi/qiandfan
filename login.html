@@ -319,6 +319,7 @@
     <div class="gate-error" id="errorBox" role="alert" hidden></div>
 
     <form class="gate-form" action="/login" method="post">
+      <input type="hidden" name="csrf" id="csrfField" value="">
       <div class="gate-field">
         <label for="username">你的名字</label>
         <input class="gate-input" id="username" name="username" type="text" placeholder="用户名" autocomplete="username" autofocus required maxlength="24" spellcheck="false">
@@ -362,10 +363,16 @@
             ? "试得太频繁了。等几分钟再试，或者找 qi / fan 问问。"
             : error === "db"
               ? "数据库暂时连不上，稍后再试一次。"
-              : "名字或密码不对，再试一次。";
+              : error === "csrf"
+                ? "页面已过期，刷新后再试一次。"
+                : "名字或密码不对，再试一次。";
         var username = document.getElementById("username");
         if (username) username.focus();
       }
+
+      var csrfField = document.getElementById("csrfField");
+      var csrfMatch = /yiyu_csrf=([^;]+)/.exec(document.cookie);
+      if (csrfField && csrfMatch) csrfField.value = decodeURIComponent(csrfMatch[1]);
 
       var input = document.getElementById("password");
       var reveal = document.getElementById("reveal");
