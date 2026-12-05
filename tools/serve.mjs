@@ -716,30 +716,77 @@ async function existingPatchFiles() {
   return existing;
 }
 
+async function fetchRemoteSnapshot(remote) {
+  try {
+    const existing = await githubContent(remote, "GET");
+    return {
+      sha: existing && existing.sha ? existing.sha : null,
+      previous: existing && existing.content ? Buffer.from(existing.content, "base64").toString("utf8") : null,
+    };
+  } catch (error) {
+    if (error.status === 404) return { sha: null, previous: null };
+    throw error;
+  }
+}
+
+async function deleteRemoteFile(remote) {
+  let sha = null;
+  try {
+    const existing = await githubContent(remote, "GET");
+    sha = existing && existing.sha ? existing.sha : null;
+  } catch (error) {
+    if (error.status === 404) return; // 已经不在仓库里，无需再删
+    throw error;
+  }
+  await githubContent(remote, "DELETE", { message: `revert patch: remove ${remote}`, ...(sha ? { sha } : {}) });
+}
+
 async function applyPatchEdit(edit, actor) {
   const files = Array.isArray(edit.extra && edit.extra.files) ? edit.extra.files : [];
   if (!files.length) throw editError("补丁里没有文件。", 400);
 
+  // 先把所有远端现状取回来，确认没有 5xx 之类异常，再动手写，避免把临时故障当成新文件。
   const snapshots = [];
   for (const file of files) {
     const remote = String(file.path || "");
-    let sha = null;
-    let previous = null;
-    try {
-      const existing = await githubContent(remote, "GET");
-      sha = existing && existing.sha ? existing.sha : null;
-      if (existing && existing.content) previous = Buffer.from(existing.content, "base64").toString("utf8");
-    } catch (error) {
-      sha = null;
-      previous = null;
-    }
+    const snapshot = await fetchRemoteSnapshot(remote);
+    snapshots.push({ path: remote, ...snapshot });
+  }
 
-    await githubContent(remote, "PUT", {
-      message: `patch #${edit.id} by ${actor}`,
-      content: Buffer.from(String(file.content || ""), "utf8").toString("base64"),
-      ...(sha ? { sha } : {}),
-    });
-    snapshots.push({ path: remote, sha, previous });
+  const written = [];
+  try {
+    for (const snapshot of snapshots) {
+      const file = files.find((item) => item.path === snapshot.path);
+      await githubContent(snapshot.path, "PUT", {
+        message: `patch #${edit.id} by ${actor}`,
+        content: Buffer.from(String(file.content || ""), "utf8").toString("base64"),
+        ...(snapshot.sha ? { sha: snapshot.sha } : {}),
+      });
+      written.push(snapshot);
+    }
+  } catch (error) {
+    // 写一半失败：已写回的文件恢复原状，当初不存在的文件删掉，别在 main 上留半成品。
+    for (const snapshot of written) {
+      try {
+        if (snapshot.previous == null) {
+          await deleteRemoteFile(snapshot.path);
+        } else {
+          let sha = null;
+          try {
+            const existing = await githubContent(snapshot.path, "GET");
+            sha = existing && existing.sha ? existing.sha : null;
+          } catch { sha = null; }
+          await githubContent(snapshot.path, "PUT", {
+            message: `rollback patch #${edit.id} by ${actor}`,
+            content: Buffer.from(String(snapshot.previous || ""), "utf8").toString("base64"),
+            ...(sha ? { sha } : {}),
+          });
+        }
+      } catch (rollbackError) {
+        console.error(`[一隅补丁] 回滚 ${snapshot.path} 失败：`, rollbackError.message);
+      }
+    }
+    throw error;
   }
 
   await pool.query(
@@ -753,12 +800,17 @@ async function applyPatchEdit(edit, actor) {
 async function revertPatchEdit(edit, actor) {
   const snapshots = (edit.extra && edit.extra.snapshots) || [];
   for (const snap of snapshots) {
-    if (snap.previous == null) continue; // 当初是新建的文件，回滚只停用，不删文件
+    if (snap.previous == null) {
+      // 当初是补丁新建的文件，回滚时直接从仓库删除，不残留。
+      await deleteRemoteFile(snap.path);
+      continue;
+    }
     let sha = null;
     try {
       const existing = await githubContent(snap.path, "GET");
       sha = existing && existing.sha ? existing.sha : null;
     } catch (error) {
+      if (error.status !== 404) throw error;
       sha = null;
     }
     await githubContent(snap.path, "PUT", {
