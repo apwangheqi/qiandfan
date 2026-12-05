@@ -2638,6 +2638,21 @@ async function handleRequest(req, res) {
       return;
     }
 
+    if (pathname === "/logout") {
+      if (method !== "POST") {
+        res.writeHead(405, { Allow: "POST", "Content-Type": "text/plain; charset=utf-8" });
+        res.end("Method not allowed");
+        return;
+      }
+      if (account && !sessionCsrfValid(req, account)) {
+        sendJson(res, 403, { ok: false, error: "请求已失效，请刷新后重试。" }, method);
+        return;
+      }
+      await revokeSession(peekSessionSid(req));
+      redirect(res, "/login", 302, [clearSessionCookie(req), clearCsrfCookie(req)]);
+      return;
+    }
+
     if (pathname === "/api/admin/users") {
       await handleAdminUsers(req, res, account);
       return;
@@ -2757,21 +2772,6 @@ async function handleRequest(req, res) {
           : { authenticated: false, user: null },
         method
       );
-      return;
-    }
-
-    if (pathname === "/logout") {
-      if (method !== "POST") {
-        res.writeHead(405, { Allow: "POST", "Content-Type": "text/plain; charset=utf-8" });
-        res.end("Method not allowed");
-        return;
-      }
-      if (account && !sessionCsrfValid(req, account)) {
-        sendJson(res, 403, { ok: false, error: "请求已失效，请刷新后重试。" }, method);
-        return;
-      }
-      await revokeSession(peekSessionSid(req));
-      redirect(res, "/login", 302, [clearSessionCookie(req), clearCsrfCookie(req)]);
       return;
     }
 
