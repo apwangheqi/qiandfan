@@ -2354,6 +2354,7 @@ async function handleButlerPropose(req, res, account) {
   }
 
   const reason = String(proposal.reason || "").trim().slice(0, 300);
+  const created = [];
   const draftItems = [];
   const fileItems = [];
 
