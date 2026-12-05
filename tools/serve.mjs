@@ -26,6 +26,9 @@ const host = process.env.HOST || (IS_RENDER ? "0.0.0.0" : "127.0.0.1");
 const TRUST_PROXY =
   process.env.TRUST_PROXY === "1" || (IS_RENDER && process.env.TRUST_PROXY !== "0");
 const EXTERNAL_URL = String(process.env.RENDER_EXTERNAL_URL || "").replace(/\/+$/, "");
+// 固定对外域名；Render 的 RENDER_EXTERNAL_URL 默认指向 onrender 内部域名，
+// 自定义域名必须在这里显式列出。PUBLIC_HOSTS 可按逗号追加额外白名单。
+const KNOWN_PUBLIC_HOSTS = ["www.0781907415.men", "0781907415.men"];
 
 const SESSION_COOKIE = "yiyu_session";
 const CSRF_COOKIE = "yiyu_csrf";
@@ -2592,14 +2595,19 @@ async function handleRequest(req, res) {
         return;
       }
 
-      // 同源白名单：只认外部固定域名（本地开发取 Host），不再信任客户端传入的 X-Forwarded-Host。
-      let externalHost = "";
+      // 同源白名单：固定对外域名 + 服务内外部地址（本地开发取 Host），
+      // 不再信任客户端传入的 X-Forwarded-Host。
+      const allowedHosts = new Set(KNOWN_PUBLIC_HOSTS);
       try {
-        externalHost = EXTERNAL_URL ? new URL(EXTERNAL_URL).host : "";
+        if (EXTERNAL_URL) allowedHosts.add(new URL(EXTERNAL_URL).host);
       } catch (error) {
-        externalHost = "";
+        /* 外部地址不可用就忽略 */
       }
-      const allowedHosts = new Set([externalHost].filter(Boolean));
+      String(process.env.PUBLIC_HOSTS || "")
+        .split(",")
+        .map((host) => host.trim())
+        .filter(Boolean)
+        .forEach((host) => allowedHosts.add(host));
       if (!IS_RENDER) allowedHosts.add(req.headers.host || "");
 
       const origin = String(req.headers.origin || "");
