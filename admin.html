@@ -518,6 +518,33 @@
       line-height: 1.8;
     }
 
+    .edit-form { margin-top: 16px; }
+
+    .admin-field textarea,
+    .admin-field select {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--paper-2);
+      color: var(--ink);
+      font-size: 13px;
+      font-family: inherit;
+      resize: vertical;
+    }
+
+    .edit-row { padding: 13px 0; border-top: 1px solid var(--line); }
+    .edit-row-top { display: flex; justify-content: space-between; gap: 10px; align-items: center; }
+    .edit-row-body { margin-top: 6px; color: var(--ink); font-size: 12px; line-height: 1.7; white-space: pre-wrap; word-break: break-word; }
+    .edit-row-meta { margin-top: 4px; color: var(--muted); font-size: 9px; }
+    .edit-actions { display: flex; gap: 8px; margin-top: 9px; }
+    .edit-action { min-height: 28px; padding: 0 12px; border: 1px solid var(--line); border-radius: 7px; background: transparent; color: var(--muted); font-size: 9px; }
+    .edit-action.primary { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+    .edit-paths { margin: 6px 0 0; padding-left: 16px; color: var(--muted); font-size: 10px; }
+    .tag.draft { background: var(--accent-soft); color: var(--accent-deep); }
+    .tag.applied { background: #e6efe4; color: #3f6b3a; }
+    .tag.rejected, .tag.reverted, .tag.superseded { background: var(--paper-2); color: var(--muted); }
+
     .admin-back {
       display: inline-flex;
       align-items: center;
@@ -700,6 +727,38 @@
         <button class="admin-submit" id="uploadButton" type="submit">提交并自动部署</button>
         <p class="admin-message" id="uploadMessage" role="status"></p>
         <div id="uploadList" aria-live="polite"></div>
+      </section>
+
+      <section class="admin-card" id="editCard">
+        <div class="list-head">
+          <div>
+            <h2>站点改动</h2>
+            <p class="admin-card-desc">
+              管家提出的文案与补丁先留在这里，批准后才生效；已发布的改动可以回滚。
+              补丁只覆盖前端页面、assets、apps 与新增的 tools/lib 模块，鉴权、密钥和数据库脚本不在范围内。
+            </p>
+          </div>
+          <button class="refresh-btn" id="editsRefresh" type="button">刷新</button>
+        </div>
+
+        <form id="editForm" class="edit-form">
+          <div class="admin-field">
+            <label for="editSlot">改哪个位置</label>
+            <select id="editSlot"></select>
+          </div>
+          <div class="admin-field">
+            <label for="editText">新文案</label>
+            <textarea id="editText" rows="3" maxlength="500" placeholder="纯文本，不要贴 HTML 标签"></textarea>
+          </div>
+          <div class="admin-field">
+            <label for="editReason">备注（可空）</label>
+            <input id="editReason" type="text" maxlength="300" autocomplete="off" placeholder="为什么改">
+          </div>
+          <button class="admin-submit" id="editSubmit" type="submit">留一份草稿</button>
+          <p class="admin-message" id="editMessage" role="status"></p>
+        </form>
+
+        <div id="editList" aria-live="polite"></div>
       </section>
 
       <section class="admin-card">
@@ -1194,6 +1253,213 @@
         visitorSave.disabled = false;
       }
     });
+
+    // ---- 站点改动（草稿 / 补丁审批） ----
+    const editList = document.getElementById("editList");
+    const editForm = document.getElementById("editForm");
+    const editSlot = document.getElementById("editSlot");
+    const editText = document.getElementById("editText");
+    const editReason = document.getElementById("editReason");
+    const editSubmit = document.getElementById("editSubmit");
+    const editMessage = document.getElementById("editMessage");
+    const editsRefresh = document.getElementById("editsRefresh");
+    const editState = { edits: [], registry: { home: [], apps: [] } };
+
+    const EDIT_STATUS_LABEL = {
+      draft: "待确认", applied: "已发布", rejected: "已驳回",
+      reverted: "已回滚", superseded: "被取代",
+    };
+
+    function setEditMessage(text, kind = "") {
+      editMessage.textContent = text;
+      editMessage.className = `admin-message${kind ? ` is-${kind}` : ""}`;
+    }
+
+    function fillSlotSelect() {
+      editSlot.innerHTML = "";
+      const homeGroup = document.createElement("optgroup");
+      homeGroup.label = "主页";
+      editState.registry.home.forEach((slot) => {
+        const option = document.createElement("option");
+        option.value = slot.slot;
+        option.textContent = `${slot.label}（${slot.max} 字）`;
+        homeGroup.append(option);
+      });
+      const appGroup = document.createElement("optgroup");
+      appGroup.label = "小程序";
+      editState.registry.apps.forEach((slot) => {
+        const option = document.createElement("option");
+        option.value = slot.slot;
+        option.textContent = `${slot.label}（${slot.max} 字）`;
+        appGroup.append(option);
+      });
+      editSlot.append(homeGroup, appGroup);
+    }
+
+    async function loadEdits() {
+      editsRefresh.disabled = true;
+      try {
+        const sessionResponse = await fetch("/api/session", { cache: "no-store" });
+        const session = await sessionResponse.json().catch(() => ({}));
+        if (!session.user || !session.user.root) {
+          document.getElementById("editCard").hidden = true;
+          return;
+        }
+        const response = await fetch("/api/edits", { cache: "no-store", headers: { Accept: "application/json" } });
+        const data = await readResponse(response);
+        editState.edits = data.edits || [];
+        editState.registry = data.registry || { home: [], apps: [] };
+        fillSlotSelect();
+        renderEdits();
+      } catch (error) {
+        editList.innerHTML = `<div class="empty">${escapeHtml(error.message)}</div>`;
+      } finally {
+        editsRefresh.disabled = false;
+      }
+    }
+
+    function renderEdits() {
+      editList.innerHTML = "";
+      if (!editState.edits.length) {
+        editList.innerHTML = '<div class="empty">还没有待确认的改动。</div>';
+        return;
+      }
+
+      editState.edits.forEach((edit) => {
+        const row = document.createElement("div");
+        row.className = "edit-row";
+
+        const top = document.createElement("div");
+        top.className = "edit-row-top";
+
+        const left = document.createElement("div");
+        const title = document.createElement("b");
+        title.textContent = edit.slot || edit.target || `#${edit.id}`;
+        const tag = document.createElement("span");
+        tag.className = `tag ${edit.status}`;
+        tag.textContent = EDIT_STATUS_LABEL[edit.status] || edit.status;
+        left.append(title, " ", tag);
+
+        const meta = document.createElement("div");
+        meta.className = "edit-row-meta";
+        meta.textContent = `来源 ${edit.source === "butler" ? "管家" : "手动"} · ${edit.actor} · ${formatDate(edit.createdAt)}`;
+        top.append(left, meta);
+        row.append(top);
+
+        if (edit.channel === "draft") {
+          const body = document.createElement("div");
+          body.className = "edit-row-body";
+          body.textContent = edit.content || "";
+          row.append(body);
+        } else {
+          const paths = (edit.extra && edit.extra.files || []).map((file) => file.path);
+          if (paths.length) {
+            const list = document.createElement("ul");
+            list.className = "edit-paths";
+            paths.forEach((path) => {
+              const item = document.createElement("li");
+              item.textContent = path;
+              list.append(item);
+            });
+            row.append(list);
+          }
+        }
+
+        if (edit.reason) {
+          const reason = document.createElement("div");
+          reason.className = "edit-row-meta";
+          reason.textContent = `备注：${edit.reason}`;
+          row.append(reason);
+        }
+
+        const actions = document.createElement("div");
+        actions.className = "edit-actions";
+        if (edit.status === "draft") {
+          const publish = document.createElement("button");
+          publish.className = "edit-action primary";
+          publish.type = "button";
+          publish.textContent = "批准发布";
+          publish.dataset.id = edit.id;
+          publish.dataset.action = "publish";
+          const reject = document.createElement("button");
+          reject.className = "edit-action";
+          reject.type = "button";
+          reject.textContent = "驳回";
+          reject.dataset.id = edit.id;
+          reject.dataset.action = "reject";
+          actions.append(publish, reject);
+        } else if (edit.status === "applied") {
+          const revert = document.createElement("button");
+          revert.className = "edit-action";
+          revert.type = "button";
+          revert.textContent = "回滚";
+          revert.dataset.id = edit.id;
+          revert.dataset.action = "revert";
+          actions.append(revert);
+        }
+        if (actions.children.length) row.append(actions);
+
+        editList.append(row);
+      });
+    }
+
+    async function runEditAction(button) {
+      const id = button.dataset.id;
+      const action = button.dataset.action;
+      button.disabled = true;
+      try {
+        const response = await fetch(`/api/edits/${id}/${action}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: "{}",
+        });
+        await readResponse(response);
+        loadEdits();
+      } catch (error) {
+        setEditMessage(error.message, "error");
+        button.disabled = false;
+      }
+    }
+
+    editList.addEventListener("click", (event) => {
+      const button = event.target.closest(".edit-action");
+      if (button) runEditAction(button);
+    });
+
+    editForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const slot = editSlot.value;
+      const text = editText.value.trim();
+      if (!slot) {
+        setEditMessage("先选一个要改的位置。", "error");
+        return;
+      }
+      if (!text) {
+        setEditMessage("先写上新文案。", "error");
+        return;
+      }
+      editSubmit.disabled = true;
+      setEditMessage("正在留草稿…");
+      try {
+        const response = await fetch("/api/edits", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({ channel: "draft", slot, text, reason: editReason.value.trim() }),
+        });
+        await readResponse(response);
+        setEditMessage("草稿已留下，批准后才生效。", "ok");
+        editText.value = "";
+        editReason.value = "";
+        loadEdits();
+      } catch (error) {
+        setEditMessage(error.message, "error");
+      } finally {
+        editSubmit.disabled = false;
+      }
+    });
+
+    editsRefresh.addEventListener("click", loadEdits);
+    loadEdits();
 
     loadVisitor();
   </script>

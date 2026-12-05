@@ -338,26 +338,26 @@
 
     <main class="welcome-main" id="main">
       <div class="welcome-copy">
-        <p class="kicker">A quiet corner, just for us</p>
+        <p class="kicker" data-edit-slot="welcome.kicker">A quiet corner, just for us</p>
         <h1 class="welcome-names">qi&amp;fan</h1>
-        <p class="welcome-dedication">作为qi给fan的礼物</p>
-        <p class="welcome-invite">把新奇的想法放进来——</p>
+        <p class="welcome-dedication" data-edit-slot="welcome.dedication">作为qi给fan的礼物</p>
+        <p class="welcome-invite" data-edit-slot="welcome.invite">把新奇的想法放进来——</p>
         <a class="btn btn-primary welcome-enter" href="/login">
           进入 <span class="arrow" aria-hidden="true">→</span>
         </a>
-        <p class="welcome-note">不着急，想到什么就慢慢放。</p>
+        <p class="welcome-note" data-edit-slot="welcome.note">不着急，想到什么就慢慢放。</p>
       </div>
 
       <div class="welcome-art" aria-hidden="true">
         <div class="welcome-sun"></div>
         <div class="welcome-ring"></div>
-        <div class="welcome-seal">for fan<span>TAKE YOUR TIME</span></div>
+        <div class="welcome-seal"><span data-edit-slot="welcome.seal">for fan</span><span data-edit-slot="welcome.seal_sub">TAKE YOUR TIME</span></div>
       </div>
     </main>
 
     <footer class="welcome-foot">
-      <span>一隅 · 只给被邀请的人</span>
-      <span>一些想法，一些小事，一些我们。</span>
+      <span data-edit-slot="welcome.foot_left">一隅 · 只给被邀请的人</span>
+      <span data-edit-slot="welcome.foot_right">一些想法，一些小事，一些我们。</span>
     </footer>
   </div>
 </body>

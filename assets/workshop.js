@@ -11,6 +11,7 @@ const input = document.getElementById("chatInput");
 const list = document.getElementById("chatMessages");
 const status = document.getElementById("butlerStatus");
 const suggest = document.getElementById("chatSuggest");
+const proposeButton = document.getElementById("proposeButton");
 
 const messages = [
   {
@@ -98,6 +99,51 @@ async function sendMessage(text) {
     sending = false;
   }
 }
+
+async function sendProposal(text) {
+  if (!text || sending) return;
+  sending = true;
+  addMessage("user", text);
+  addMessage("assistant", "正在整理改动提案…");
+
+  try {
+    const response = await fetch("./api/butler/propose", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({
+        message: text,
+        history: messages.slice(-8).map(({ role, text: content }) => ({ role, content }))
+      })
+    });
+
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || "暂时连不上管家接口");
+
+    const proposals = data.proposals || [];
+    if (!proposals.length) {
+      replaceLastAssistant("没有整理出可落地的改动，先回到对话里再说说看。");
+      return;
+    }
+    const lines = proposals.map((item) =>
+      item.channel === "draft"
+        ? `文案草稿：${item.label || item.slot}`
+        : `补丁草稿：${item.fileCount} 个文件（${item.target}）`
+    );
+    replaceLastAssistant(`提案已留在后台「站点改动」里，需要你或 fan 逐条批准后才生效。\n${lines.join("\n")}`);
+  } catch (error) {
+    replaceLastAssistant(`提案没有生成：${error.message || "暂时连不上管家接口"}`);
+  } finally {
+    sending = false;
+  }
+}
+
+proposeButton?.addEventListener("click", () => {
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = "";
+  sendProposal(text);
+  input.focus();
+});
 
 form?.addEventListener("submit", (event) => {
   event.preventDefault();

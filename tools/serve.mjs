@@ -2,8 +2,10 @@ import http from "node:http";
 import crypto from "node:crypto";
 import dns from "node:dns";
 import zlib from "node:zlib";
+import os from "node:os";
+import { spawnSync } from "node:child_process";
 import { createReadStream } from "node:fs";
-import { readdir, readFile, stat } from "node:fs/promises";
+import { readdir, readFile, stat, writeFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import pg from "pg";
@@ -307,6 +309,26 @@ CREATE TABLE IF NOT EXISTS auth_sessions (
 );
 
 CREATE INDEX IF NOT EXISTS auth_sessions_expires_idx ON auth_sessions (expires_at);
+
+CREATE TABLE IF NOT EXISTS site_edits (
+  id SERIAL PRIMARY KEY,
+  channel TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'draft',
+  slot TEXT,
+  target TEXT,
+  content TEXT,
+  old_content TEXT,
+  extra JSONB,
+  reason TEXT,
+  source TEXT NOT NULL DEFAULT 'manual',
+  actor TEXT NOT NULL,
+  decided_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  decided_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS site_edits_slot_idx ON site_edits (slot, status, id);
+CREATE INDEX IF NOT EXISTS site_edits_status_idx ON site_edits (status, id);
 `;
 
 async function ensureSchema() {
@@ -410,6 +432,360 @@ async function listAdminUsers() {
     })),
     temporary: await listTempUsers(),
   };
+}
+
+// ---------------------------------------------------------------------------
+// 站点改动：受控草稿（文案 / 配置）与仓库补丁（前端 / 非核心接口）两条通道。
+// 模型与临时账号都只能留下草稿；批准、驳回、回滚必须由 qi / fan 手动操作。
+// ---------------------------------------------------------------------------
+
+const HOME_SLOTS = {
+  "home.eyebrow": { label: "主页 · 顶部标签", max: 60 },
+  "home.lede": { label: "主页 · 开场引言", max: 300 },
+  "home.note": { label: "主页 · 登录说明", max: 120 },
+  "home.apps_desc": { label: "主页 · 小程序区说明", max: 200 },
+  "home.apps_footnote": { label: "主页 · 小程序区脚注", max: 120 },
+  "home.about_title": { label: "主页 · 关于标题", max: 60 },
+  "home.about_lead": { label: "主页 · 关于首段", max: 300 },
+  "home.about_copy": { label: "主页 · 关于正文", max: 500 },
+  "home.about_manifesto": { label: "主页 · 引用", max: 200 },
+  "home.cta_title": { label: "主页 · 结尾标题", max: 60 },
+  "home.cta_body": { label: "主页 · 结尾正文", max: 300 },
+  "welcome.kicker": { label: "欢迎页 · 小标", max: 60 },
+  "welcome.dedication": { label: "欢迎页 · 赠语", max: 60 },
+  "welcome.invite": { label: "欢迎页 · 邀请语", max: 60 },
+  "welcome.note": { label: "欢迎页 · 备注", max: 120 },
+  "welcome.foot_left": { label: "欢迎页 · 页脚左", max: 60 },
+  "welcome.foot_right": { label: "欢迎页 · 页脚右", max: 60 },
+  "welcome.seal": { label: "欢迎页 · 印章", max: 24 },
+  "welcome.seal_sub": { label: "欢迎页 · 印章小字", max: 24 },
+};
+
+const APP_FIELDS = {
+  name: { label: "名称", max: 24 },
+  description: { label: "简介", max: 120 },
+  icon: { label: "图标", max: 8 },
+};
+
+function editError(message, status = 400) {
+  const error = new Error(message);
+  error.status = status;
+  return error;
+}
+
+function sanitizePlainText(raw, max) {
+  const text = String(raw || "")
+    .replace(/<[^>]*>/g, "")
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (/javascript:|vbscript:|data:|on\w+\s*=/i.test(text)) {
+    throw editError("文案里包含不允许的链接或脚本片段。");
+  }
+  if (text.length > max) throw editError(`文案超过 ${max} 字。`);
+  return text;
+}
+
+function splitAppSlot(slot) {
+  const match = /^([a-z0-9][a-z0-9_-]{1,31})\.(name|description|icon)$/.exec(String(slot || ""));
+  return match ? { appId: match[1], field: match[2] } : null;
+}
+
+async function resolveDraftSlot(slot) {
+  if (HOME_SLOTS[slot]) {
+    return { kind: "home", slot, max: HOME_SLOTS[slot].max, label: HOME_SLOTS[slot].label };
+  }
+  const app = splitAppSlot(slot);
+  if (app) {
+    const apps = await scanApps(root);
+    const found = apps.find((item) => item.id === app.appId);
+    if (!found) throw editError("这个小程序不存在或未上架。", 404);
+    return {
+      kind: "app",
+      appId: app.appId,
+      field: app.field,
+      slot,
+      max: APP_FIELDS[app.field].max,
+      label: `${found.name} · ${APP_FIELDS[app.field].label}`,
+    };
+  }
+  throw editError("槽位不存在。");
+}
+
+async function slotRegistry() {
+  const apps = await scanApps(root);
+  const appSlots = apps.flatMap((app) =>
+    Object.entries(APP_FIELDS).map(([field, meta]) => ({
+      slot: `${app.id}.${field}`,
+      label: `${app.name} · ${meta.label}`,
+      max: meta.max,
+    }))
+  );
+  return {
+    home: Object.entries(HOME_SLOTS).map(([slot, meta]) => ({ slot, label: meta.label, max: meta.max })),
+    apps: appSlots,
+  };
+}
+
+let draftOverrideCache = { at: 0, map: {} };
+
+async function activeDraftOverrides() {
+  if (Date.now() - draftOverrideCache.at < 30_000) return draftOverrideCache.map;
+  const result = await pool.query(
+    `SELECT DISTINCT ON (slot) slot, content
+       FROM site_edits
+      WHERE channel = 'draft' AND status = 'applied'
+      ORDER BY slot, id DESC`
+  );
+  const map = {};
+  for (const row of result.rows) map[row.slot] = row.content;
+  draftOverrideCache = { at: Date.now(), map };
+  return map;
+}
+
+function invalidateDraftCache() {
+  draftOverrideCache = { at: 0, map: {} };
+}
+
+async function insertEdit({ channel, slot, target, content, extra, reason, source, actor }) {
+  const result = await pool.query(
+    `INSERT INTO site_edits (channel, status, slot, target, content, extra, reason, source, actor)
+     VALUES ($1, 'draft', $2, $3, $4, $5, $6, $7, $8)
+     RETURNING id, created_at`,
+    [channel, slot || null, target || null, content || null, extra ? JSON.stringify(extra) : null, reason || null, source || "manual", actor]
+  );
+  return result.rows[0];
+}
+
+async function getEdit(id) {
+  const result = await pool.query(`SELECT * FROM site_edits WHERE id = $1 LIMIT 1`, [id]);
+  return result.rows[0] || null;
+}
+
+async function listEdits() {
+  const result = await pool.query(
+    `SELECT id, channel, status, slot, target, content, old_content, extra, reason, source, actor,
+            decided_by, created_at, decided_at
+       FROM site_edits
+      ORDER BY id DESC
+      LIMIT 100`
+  );
+  return result.rows.map((row) => ({
+    id: row.id,
+    channel: row.channel,
+    status: row.status,
+    slot: row.slot,
+    target: row.target,
+    content: row.content,
+    oldContent: row.old_content,
+    extra: row.extra,
+    reason: row.reason,
+    source: row.source,
+    actor: row.actor,
+    decidedBy: row.decided_by,
+    createdAt: row.created_at,
+    decidedAt: row.decided_at,
+  }));
+}
+
+async function applyDraftEdit(edit, actor) {
+  const prior = await pool.query(
+    `SELECT id, content FROM site_edits
+      WHERE channel = 'draft' AND slot = $1 AND status = 'applied'
+      ORDER BY id DESC LIMIT 1`,
+    [edit.slot]
+  );
+  const priorRow = prior.rows[0] || null;
+  if (priorRow) {
+    await pool.query(
+      `UPDATE site_edits SET status = 'superseded', decided_by = $2, decided_at = now() WHERE id = $1`,
+      [priorRow.id, actor]
+    );
+  }
+  await pool.query(
+    `UPDATE site_edits SET status = 'applied', decided_by = $2, decided_at = now(), old_content = $3 WHERE id = $1`,
+    [edit.id, actor, priorRow ? priorRow.content : null]
+  );
+  invalidateDraftCache();
+}
+
+async function markEditStatus(id, status, actor) {
+  await pool.query(
+    `UPDATE site_edits SET status = $2, decided_by = $3, decided_at = now() WHERE id = $1`,
+    [id, status, actor]
+  );
+  invalidateDraftCache();
+}
+
+// --- 仓库补丁通道：路径与内容白名单 -----------------------------------------
+
+const PATCH_FILE_CAP = 256 * 1024;
+const PATCH_TOTAL_CAP = 2 * 1024 * 1024;
+const PATCH_MAX_FILES = 20;
+const PATCH_ALLOWED_EXT = new Set([
+  ".html", ".css", ".js", ".json", ".svg", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico", ".woff2", ".txt",
+]);
+const PATCH_DENY = [
+  /^tools\/serve\.mjs$/,
+  /^tools\/build\.mjs$/,
+  /^tools\/new-app\.mjs$/,
+  /^package(-lock)?\.json$/,
+  /^render\.ya?ml$/,
+  /^\.env/,
+  /^\.git\//,
+  /^node_modules\//,
+  /(^|\/)api\.mjs$/,
+  /(^|\/)schema\.sql$/,
+];
+
+function normalizePatchPath(relative) {
+  const norm = String(relative || "").replace(/\\/g, "/").replace(/^\/+/, "");
+  if (!norm || norm.includes("..") || norm.startsWith(".")) {
+    throw editError("补丁路径不合法。", 400);
+  }
+  return norm;
+}
+
+function validatePatchPath(norm, existingSet) {
+  if (PATCH_DENY.some((rule) => rule.test(norm))) {
+    throw editError(`这个文件不在可改范围内：${norm}`, 403);
+  }
+  const ext = path.extname(norm).toLowerCase();
+  if (!PATCH_ALLOWED_EXT.has(ext)) throw editError(`后缀不允许：${ext || "无"}`, 400);
+  const segs = norm.split("/");
+  if (segs[0] === "tools") {
+    if (segs.length < 3 || segs[1] !== "lib") {
+      throw editError("tools 目录只允许新增 tools/lib 下的非核心模块。", 403);
+    }
+    if (existingSet.has(norm)) throw editError("tools/lib 下已有模块不能通过补丁通道改动。", 403);
+  } else if (segs[0] !== "assets" && segs[0] !== "apps") {
+    if (segs.length !== 1 || ext !== ".html") {
+      throw editError("只能改根目录页面、assets、apps 或新增的 tools/lib 模块。", 403);
+    }
+  }
+}
+
+async function validatePatchContent(norm, content) {
+  if (typeof content !== "string") throw editError("文件内容必须是文本。", 400);
+  if (Buffer.byteLength(content, "utf8") > PATCH_FILE_CAP) throw editError(`单个文件不能超过 ${PATCH_FILE_CAP / 1024} KB。`, 413);
+  const ext = path.extname(norm).toLowerCase();
+  if (ext === ".html") {
+    if (/<script[\s>]/i.test(content) || /<iframe/i.test(content) || /<object/i.test(content) ||
+        /on\w+\s*=/i.test(content) || /javascript:|vbscript:/i.test(content)) {
+      throw editError("HTML 里出现了脚本、内嵌事件或危险链接，已拦截。", 403);
+    }
+  }
+  if (ext === ".json") {
+    try { JSON.parse(content); } catch { throw editError("JSON 格式不正确。", 400); }
+  }
+  if (ext === ".css" && /@import\s+url|expression\s*\(/i.test(content)) {
+    throw editError("CSS 里出现了外部导入或表达式，已拦截。", 403);
+  }
+  if (ext === ".js" || ext === ".mjs") {
+    if (/process\.env|require\(['"]crypto['"]\)|child_process/.test(content)) {
+      throw editError("脚本里不允许直接读环境变量或调用系统进程。", 403);
+    }
+    const tmpFile = path.join(os.tmpdir(), `yiyu-patch-${crypto.randomUUID()}${ext}`);
+    try {
+      await writeFile(tmpFile, content, "utf8");
+      const syntax = spawnSync(process.execPath, ["--check", tmpFile], { encoding: "utf8", timeout: 10_000 });
+      if (syntax.status !== 0) {
+        throw editError(`脚本语法检查未通过：${String(syntax.stderr || "").slice(0, 160)}`, 400);
+      }
+    } finally {
+      await rm(tmpFile, { force: true }).catch(() => {});
+    }
+  }
+}
+
+async function existingPatchFiles() {
+  const existing = new Set();
+  const walk = async (dir, prefix) => {
+    let entries = [];
+    try { entries = await readdir(dir, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) {
+      if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) await walk(path.join(dir, entry.name), rel);
+      else existing.add(rel);
+    }
+  };
+  await walk(path.join(root, "assets"), "assets");
+  await walk(path.join(root, "apps"), "apps");
+  await walk(path.join(root, "tools", "lib"), "tools/lib");
+  return existing;
+}
+
+async function applyPatchEdit(edit, actor) {
+  const files = Array.isArray(edit.extra && edit.extra.files) ? edit.extra.files : [];
+  if (!files.length) throw editError("补丁里没有文件。", 400);
+
+  const snapshots = [];
+  for (const file of files) {
+    const remote = String(file.path || "");
+    let sha = null;
+    let previous = null;
+    try {
+      const existing = await githubContent(remote, "GET");
+      sha = existing && existing.sha ? existing.sha : null;
+      if (existing && existing.content) previous = Buffer.from(existing.content, "base64").toString("utf8");
+    } catch (error) {
+      sha = null;
+      previous = null;
+    }
+
+    await githubContent(remote, "PUT", {
+      message: `patch #${edit.id} by ${actor}`,
+      content: Buffer.from(String(file.content || ""), "utf8").toString("base64"),
+      ...(sha ? { sha } : {}),
+    });
+    snapshots.push({ path: remote, sha, previous });
+  }
+
+  await pool.query(
+    `UPDATE site_edits
+        SET status = 'applied', decided_by = $2, decided_at = now(), extra = jsonb_set(extra, '{snapshots}', $3)
+      WHERE id = $1`,
+    [edit.id, actor, JSON.stringify(snapshots)]
+  );
+}
+
+async function revertPatchEdit(edit, actor) {
+  const snapshots = (edit.extra && edit.extra.snapshots) || [];
+  for (const snap of snapshots) {
+    if (snap.previous == null) continue; // 当初是新建的文件，回滚只停用，不删文件
+    let sha = null;
+    try {
+      const existing = await githubContent(snap.path, "GET");
+      sha = existing && existing.sha ? existing.sha : null;
+    } catch (error) {
+      sha = null;
+    }
+    await githubContent(snap.path, "PUT", {
+      message: `revert patch #${edit.id} by ${actor}`,
+      content: Buffer.from(String(snap.previous || ""), "utf8").toString("base64"),
+      ...(sha ? { sha } : {}),
+    });
+  }
+  await markEditStatus(edit.id, "reverted", actor);
+}
+
+function applyPatchOverridesToHtml(html, overrides) {
+  let out = html;
+  for (const [slot, text] of Object.entries(overrides)) {
+    if (!HOME_SLOTS[slot]) continue;
+    const pattern = new RegExp(
+      `(<([A-Za-z][A-Za-z0-9-]*)\\b[^>]*\\bdata-edit-slot="${slot.replace(/\./g, "\\.")}"[^>]*>)([\\s\\S]*?)(</\\2>)`,
+      "i"
+    );
+    if (pattern.test(out)) {
+      out = out.replace(pattern, (_match, open, _tag, _inner, close) => {
+        const safe = escapeHtml(text).replace(/\n/g, "<br>");
+        return `${open}${safe}${close}`;
+      });
+    }
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -572,7 +948,7 @@ function readBody(req, limit = 16 * 1024) {
   });
 }
 
-async function readJson(req) {
+async function readJson(req, limit) {
   const type = String(req.headers["content-type"] || "");
   if (!type.includes("application/json")) {
     const error = new Error("Content-Type 必须是 application/json");
@@ -580,7 +956,7 @@ async function readJson(req) {
     throw error;
   }
 
-  const body = await readBody(req);
+  const body = await readBody(req, limit || 16 * 1024);
   let value;
 
   try {
@@ -1286,6 +1662,15 @@ async function serveAppsJson(res, method, account) {
     return;
   }
   const visible = apps.filter((app) => !app.private || visitorCanSeeAll(account));
+  const overrides = await activeDraftOverrides();
+  for (const app of visible) {
+    const name = overrides[`${app.id}.name`];
+    const description = overrides[`${app.id}.description`];
+    const icon = overrides[`${app.id}.icon`];
+    if (name) app.name = name;
+    if (description) app.description = description;
+    if (icon) app.icon = icon;
+  }
   send(res, 200, "application/json; charset=utf-8", `${JSON.stringify(visible, null, 2)}\n`, method);
 }
 
@@ -1378,9 +1763,13 @@ async function serveFile(req, res, pathname, account, extraHeaders = {}) {
   let bodyBuffer = null;
   if (isHtml) {
     const source = await readFile(filePath, "utf8");
-    const injected = source.includes("</head>")
+    let injected = source.includes("</head>")
       ? source.replace(/<\/head>/i, `${CSRF_BOOTSTRAP}\n</head>`)
       : `${CSRF_BOOTSTRAP}\n${source}`;
+    {
+      const overrides = await activeDraftOverrides();
+      injected = applyPatchOverridesToHtml(injected, overrides);
+    }
     bodyBuffer = Buffer.from(injected, "utf8");
   }
 
@@ -1799,6 +2188,7 @@ const BUTLER_SYSTEM_PROMPT = `你是【一隅】网站专属管家，服务对�
 4. 解读项目日志、解释已有代码逻辑、给部署排错建议。
 5. 优化注释、整理文档、写页面说明文字。
 6. 生成修改前后对比 diff，清晰标注修改的文件路径与关键代码位置。
+7. 站点改动走草稿通道：文案与配置先落到后台草稿区，前端与非核心接口改动落到补丁草稿；都必须由 qi 或 fan 手动批准后才生效，你不直接写文件、不提交、不触发部署。
 
 ❌ 绝对禁止（任何情况下都不给修改方案，直接拒绝）：
 1. 禁止改动登录鉴权逻辑、登录校验代码、cookie、权限判断代码。
@@ -1835,7 +2225,7 @@ function sanitizeButlerHistory(history) {
     .filter((entry) => entry.content);
 }
 
-async function callDeepSeekButler(messages) {
+async function callDeepSeekButler(messages, maxTokens = 1200) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 20_000);
   try {
@@ -1852,7 +2242,7 @@ async function callDeepSeekButler(messages) {
         thinking: { type: "enabled" },
         reasoning_effort: "high",
         temperature: 0.7,
-        max_tokens: 1200,
+        max_tokens: maxTokens,
         stream: false
       }),
       signal: controller.signal
@@ -1880,6 +2270,131 @@ async function callDeepSeekButler(messages) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+const BUTLER_PROPOSE_PROMPT = `你是一隅站点的改动助手。根据用户诉求，产出一份待人工确认的改动提案；提案不会自动生效，必须由 qi 或 fan 在后台逐条批准。
+
+可用文案槽位（slot 与字数上限）：
+${Object.entries(HOME_SLOTS).map(([slot, meta]) => `- ${slot}（${meta.label}，${meta.max} 字）`).join("\n")}
+小程序槽位：<appId>.name（24 字）、<appId>.description（120 字）、<appId>.icon（8 字），appId 必须是站点上已有的小程序。
+
+可改文件路径：根目录 *.html、assets/ 下 css/js/svg、apps/ 下页面与静态资源、tools/lib/ 下新增模块。
+禁止：tools/serve.mjs、任何 api.mjs、schema.sql、package.json、render.yaml、读取环境变量、删除文件、内嵌脚本与事件属性。
+
+只输出一个 JSON 对象，不要代码块以外的解释：
+{
+  "reason": "一句话说明改动理由",
+  "items": [
+    {"type": "slot", "slot": "home.lede", "text": "新文案"},
+    {"type": "file", "path": "assets/site.css", "content": "文件完整内容"}
+  ]
+}
+文案必须是纯文本，不要 HTML 标签、不要 javascript: 链接、不要事件属性。拿不准就只给文案槽位，不要臆造文件路径。`;
+
+function parseButlerProposal(reply) {
+  let text = String(reply || "").trim();
+  const fence = /```(?:json)?\s*([\s\S]*?)```/i.exec(text);
+  if (fence) text = fence[1].trim();
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start < 0 || end <= start) throw editError("模型没有返回可识别的提案。", 502);
+  try {
+    return JSON.parse(text.slice(start, end + 1));
+  } catch (error) {
+    throw editError("提案 JSON 解析失败。", 502);
+  }
+}
+
+async function handleButlerPropose(req, res, account) {
+  if (!requireRoot(req, res, account)) return;
+  if (req.method !== "POST") {
+    res.writeHead(405, { Allow: "POST", "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Method not allowed");
+    return;
+  }
+
+  let body;
+  try {
+    body = await readJson(req);
+  } catch (error) {
+    sendJson(res, error.status || 400, { ok: false, error: error.message }, req.method);
+    return;
+  }
+
+  const message = String(body.message || "").trim().slice(0, 2000);
+  if (!message) {
+    sendJson(res, 400, { ok: false, error: "先说清楚想改什么。" }, req.method);
+    return;
+  }
+
+  if (!butlerConfigured()) {
+    sendJson(res, 200, { ok: true, configured: false, proposals: [] }, req.method);
+    return;
+  }
+
+  const messages = [
+    { role: "system", content: BUTLER_PROPOSE_PROMPT },
+    ...sanitizeButlerHistory(body.history),
+    { role: "user", content: message },
+  ];
+
+  let proposal;
+  try {
+    const reply = await callDeepSeekButler(messages, 4000);
+    proposal = parseButlerProposal(reply);
+  } catch (error) {
+    console.error("[一隅管家] 提案生成失败：", error.message);
+    sendJson(res, error.status || 502, { ok: false, error: error.message || "管家暂时连不上模型接口。" }, req.method);
+    return;
+  }
+
+  if (!proposal || !Array.isArray(proposal.items)) {
+    sendJson(res, 502, { ok: false, error: "模型返回的提案结构不完整。" }, req.method);
+    return;
+  }
+
+  const reason = String(proposal.reason || "").trim().slice(0, 300);
+  const draftItems = [];
+  const fileItems = [];
+
+  try {
+    // 先把所有条目校验完，再统一入库，避免一半成功一半报错留下残稿。
+    for (const item of proposal.items) {
+      if (!item || typeof item !== "object") continue;
+      if (item.type === "slot") {
+        const { resolved, clean } = await validateDraftProposal(String(item.slot || ""), item.text);
+        draftItems.push({ slot: String(item.slot), clean, label: resolved.label });
+      } else if (item.type === "file") {
+        fileItems.push({ path: item.path, content: item.content });
+      }
+    }
+    const files = fileItems.length ? await validatePatchProposal(fileItems) : [];
+
+    for (const draft of draftItems) {
+      const row = await insertEdit({
+        channel: "draft", slot: draft.slot, content: draft.clean, reason, source: "butler", actor: account.username,
+      });
+      created.push({ id: row.id, channel: "draft", slot: draft.slot, label: draft.label, status: "draft" });
+    }
+
+    if (files.length) {
+      const row = await insertEdit({
+        channel: "patch",
+        target: files.map((file) => file.path).join(", "),
+        content: `${files.length} 个文件`,
+        extra: { files },
+        reason,
+        source: "butler",
+        actor: account.username,
+      });
+      created.push({ id: row.id, channel: "patch", target: row.target, fileCount: files.length, status: "draft" });
+    }
+  } catch (error) {
+    sendJson(res, error.status || 400, { ok: false, error: error.message }, req.method);
+    return;
+  }
+
+  sendJson(res, 200, { ok: true, configured: true, reason, proposals: created }, req.method);
 }
 
 async function handleButlerStatus(req, res, account) {
@@ -1936,6 +2451,129 @@ async function handleButlerChat(req, res, account) {
       error: "管家暂时连不上模型接口，这句话先留在当前页面。"
     }, req.method);
   }
+}
+
+async function validateDraftProposal(slot, text) {
+  const resolved = await resolveDraftSlot(slot);
+  const clean = sanitizePlainText(text, resolved.max);
+  return { resolved, clean };
+}
+
+async function validatePatchProposal(files) {
+  if (!Array.isArray(files) || files.length === 0) throw editError("补丁里没有文件。");
+  if (files.length > PATCH_MAX_FILES) throw editError(`一次最多 ${PATCH_MAX_FILES} 个文件。`);
+  const existing = await existingPatchFiles();
+  const seen = new Set();
+  const cleaned = [];
+  let total = 0;
+  for (const file of files) {
+    const norm = normalizePatchPath(file && file.path);
+    if (seen.has(norm)) throw editError(`文件重复：${norm}`);
+    seen.add(norm);
+    validatePatchPath(norm, existing);
+    await validatePatchContent(norm, file.content);
+    total += Buffer.byteLength(String(file.content || ""), "utf8");
+    cleaned.push({ path: norm, content: String(file.content || "") });
+  }
+  if (total > PATCH_TOTAL_CAP) throw editError("补丁总体积超限。", 413);
+  return cleaned;
+}
+
+async function handleSiteEdits(req, res, account, pathname) {
+  if (!requireRoot(req, res, account)) return;
+
+  const parts = pathname.split("/").filter(Boolean);
+  // /api/edits 、 /api/edits/:id 、 /api/edits/:id/:action
+  const id = parts[2] ? Number(parts[2]) : null;
+  const action = parts[3] || null;
+  if (id !== null && !Number.isInteger(id)) {
+    sendJson(res, 400, { ok: false, error: "改动编号不合法。" }, req.method);
+    return;
+  }
+
+  if (req.method === "GET" && !id) {
+    const [edits, registry] = await Promise.all([listEdits(), slotRegistry()]);
+    sendJson(res, 200, { ok: true, edits, registry }, req.method);
+    return;
+  }
+
+  if (req.method === "POST" && !id) {
+    let body;
+    try {
+      body = await readJson(req, 3 * 1024 * 1024);
+    } catch (error) {
+      sendJson(res, error.status || 400, { ok: false, error: error.message }, req.method);
+      return;
+    }
+    try {
+      const channel = body.channel === "patch" ? "patch" : "draft";
+      const reason = String(body.reason || "").trim().slice(0, 300);
+      const source = body.source === "butler" ? "butler" : "manual";
+
+      if (channel === "draft") {
+        const slot = String(body.slot || "").trim();
+        const { resolved, clean } = await validateDraftProposal(slot, body.text);
+        const row = await insertEdit({
+          channel, slot, content: clean, reason, source, actor: account.username,
+        });
+        sendJson(res, 200, { ok: true, proposal: { id: row.id, channel, slot, label: resolved.label, content: clean, status: "draft", createdAt: row.created_at } }, req.method);
+        return;
+      }
+
+      const files = await validatePatchProposal(body.files);
+      const row = await insertEdit({
+        channel,
+        target: files.map((file) => file.path).join(", "),
+        content: `${files.length} 个文件`,
+        extra: { files },
+        reason,
+        source,
+        actor: account.username,
+      });
+      sendJson(res, 200, { ok: true, proposal: { id: row.id, channel, target: row.target, fileCount: files.length, status: "draft", createdAt: row.created_at } }, req.method);
+    } catch (error) {
+      sendJson(res, error.status || 400, { ok: false, error: error.message }, req.method);
+    }
+    return;
+  }
+
+  if (req.method === "POST" && id && action) {
+    let edit;
+    try {
+      edit = await getEdit(id);
+    } catch (error) {
+      sendJson(res, 500, { ok: false, error: "数据库暂时不可用。" }, req.method);
+      return;
+    }
+    if (!edit) {
+      sendJson(res, 404, { ok: false, error: "这条改动不存在。" }, req.method);
+      return;
+    }
+
+    try {
+      if (action === "publish") {
+        if (edit.status !== "draft") throw editError("只有草稿状态的提案可以批准。", 409);
+        if (edit.channel === "draft") await applyDraftEdit(edit, account.username);
+        else await applyPatchEdit(edit, account.username);
+      } else if (action === "reject") {
+        if (edit.status !== "draft") throw editError("只有草稿状态的提案可以驳回。", 409);
+        await markEditStatus(edit.id, "rejected", account.username);
+      } else if (action === "revert") {
+        if (edit.status !== "applied") throw editError("只有已发布的改动可以回滚。", 409);
+        if (edit.channel === "draft") await markEditStatus(edit.id, "reverted", account.username);
+        else await revertPatchEdit(edit, account.username);
+      } else {
+        sendJson(res, 400, { ok: false, error: "不认识这个操作。" }, req.method);
+        return;
+      }
+      sendJson(res, 200, { ok: true, status: action === "publish" ? "applied" : action === "reject" ? "rejected" : "reverted" }, req.method);
+    } catch (error) {
+      sendJson(res, error.status || 500, { ok: false, error: error.message }, req.method);
+    }
+    return;
+  }
+
+  sendJson(res, 405, { ok: false, error: "只支持 GET /api/edits、POST /api/edits 与 POST /api/edits/:id/:action。" }, req.method);
 }
 
 // ---------------------------------------------------------------------------
@@ -2660,6 +3298,16 @@ async function handleRequest(req, res) {
 
     if (pathname === "/api/admin/upload") {
       await handleAdminUpload(req, res, account);
+      return;
+    }
+
+    if (pathname === "/api/edits" || pathname.startsWith("/api/edits/")) {
+      await handleSiteEdits(req, res, account, pathname);
+      return;
+    }
+
+    if (pathname === "/api/butler/propose") {
+      await handleButlerPropose(req, res, account);
       return;
     }
 
